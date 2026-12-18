@@ -4,17 +4,22 @@
 
 depwatch reads a project's dependency files and flags packages that could hurt you: lookalike
 (typosquatted) names, names with hidden characters, packages that do not exist, withdrawn,
-deprecated or abandoned packages, and pinned versions with known vulnerabilities or malware reports.
+deprecated or abandoned packages, known vulnerabilities, malware reports, and pip settings that
+invite dependency confusion.
 
 It is **one Python file with no dependencies of its own**: nothing to install, no account, no
-server. A tool that checks your supply chain should not add to it, and at 292 lines you can read
+server. A tool that checks your supply chain should not add to it, and at 297 lines you can read
 the whole thing before you trust it.
 
 ```
 $ python depwatch.py examples/risky-project
-depwatch 0.1.0: 15 packages in 3 files, 22 findings
+depwatch 0.1.0: 15 packages in 3 files, 23 findings
 
-HIGH    r\u0435quests==2.31.0 (PyPI)  examples/risky-project/requirements.txt:5
+HIGH    --extra-index-url (pip)  examples/risky-project/requirements.txt:2
+        dependency-confusion: pip mixes this index with public PyPI and installs whichever has the highest version
+        fix: use one --index-url that proxies PyPI, or pin with --require-hashes
+
+HIGH    r\u0435quests==2.31.0 (PyPI)  examples/risky-project/requirements.txt:6
         hidden-characters: name contains U+0435 CYRILLIC SMALL LETTER IE; it reads as "requests"
         fix: retype the name by hand as "requests" and confirm that is the package you meant
 
@@ -24,9 +29,9 @@ HIGH    lodahs==4.17.21 (npm)  examples/risky-project/web/package.json (dependen
 
 MEDIUM  crossenv (npm)  examples/risky-project/web/package.json (dependencies)
         lookalike: "crossenv" is 1 typo away from "cross-env" (#47 most popular on npm)
-        fix: if you meant "cross-env", fix the name; if not, run with --ignore crossenv
+        fix: fix it if you meant "cross-env"; else --ignore it
 
-LOW     nose==1.3.7 (PyPI)  examples/risky-project/requirements.txt:8
+LOW     nose==1.3.7 (PyPI)  examples/risky-project/requirements.txt:9
         unmaintained: no release for 11 years (last 2015-06-02)
         fix: check it is still maintained; abandoned packages get taken over (event-stream, 2018)
 ...
@@ -45,10 +50,11 @@ cd depwatch
 python depwatch.py examples/risky-project     # the deliberately risky example
 python depwatch.py path/to/your/project       # a folder, or a single dependency file
 python -m unittest                            # the test suite (no network needed)
+python -m tests.benchmark_test                # the score, measured on real data (offline, ~7 s)
 ```
 
-The first run downloads the popular-package lists (about 30 seconds, mostly npm); after that
-everything is cached in `~/.cache/depwatch` and a re-run takes well under a second.
+Keep `depwatch.py` next to its `data/` folder (popularity lists and Unicode's lookalike table).
+Registry answers are cached in `~/.cache/depwatch` (or `$DEPWATCH_CACHE`) for a day.
 
 | Option | Meaning |
 |---|---|
@@ -60,9 +66,9 @@ everything is cached in `~/.cache/depwatch` and a re-run takes well under a seco
 (an unreadable file, or a check that could not run), so CI never mistakes "could not check" for
 "all clear".
 
-It reads `requirements*.txt` / `requirements*.in` (with `-r` includes, extras, markers and line
-continuations), `pyproject.toml` (PEP 621, optional dependencies, PEP 735 groups, Poetry) and
-`package.json` (all four dependency sections, including `npm:` aliases). Folders such as
+It reads `requirements*.txt` / `requirements*.in` (with `-r` includes, extras, markers, line
+continuations and index options), `pyproject.toml` (PEP 621, optional dependencies, PEP 735 groups,
+Poetry) and `package.json` (all four dependency sections, including `npm:` aliases). Folders such as
 `node_modules`, `.venv` and `.git` are skipped.
 
 > ⚠️ `examples/risky-project` contains real malicious and typosquatted package names on purpose.
@@ -79,8 +85,9 @@ wrong are quiet: nothing fails, the wrong code just runs.
 | 2016 | [left-pad](https://blog.npmjs.org/post/141577284765/kik-left-pad-and-npm), an 11-line npm package, was unpublished and builds broke worldwide | packages withdrawn or missing from the registry |
 | 2017 | [crossenv and dozens of other typosquats](https://blog.npmjs.org/post/163723642530/crossenv-malware-on-the-npm-registry) of popular npm packages stole environment variables | lookalike names |
 | 2018 | [event-stream](https://blog.npmjs.org/post/180565383195/details-about-the-event-stream-incident): a tired maintainer handed a popular package to a stranger, who added code to steal Bitcoin wallets | packages with no release for years |
-| 2021 | [Dependency confusion](https://medium.com/@alex.birsan/dependency-confusion-4a5d60fec610): public packages named like companies' internal ones were installed inside Apple, Microsoft and others | names that are not published at all |
+| 2021 | [Dependency confusion](https://medium.com/@alex.birsan/dependency-confusion-4a5d60fec610): public packages named like companies' internal ones were installed inside Apple, Microsoft and others | names that are not published at all; `--extra-index-url` |
 | 2021 | [Trojan Source](https://trojansource.codes/): invisible and lookalike Unicode characters make code read differently from what it does | hidden characters in package names |
+| 2022 | PyTorch's nightly builds, installed with `--extra-index-url`, pulled a fake `torchtriton` from public PyPI | `--extra-index-url` in requirements files |
 | 2024 | PyPI [paused new sign-ups and projects](https://www.bleepingcomputer.com/news/security/pypi-suspends-new-user-registration-to-block-malware-campaign/) during an automated campaign of 500+ typosquats of packages like `requests` and `tensorflow` | lookalike names, malware reports |
 | 2024 | [xz-utils backdoor](https://nvd.nist.gov/vuln/detail/CVE-2024-3094): "Jia Tan" spent two years earning a maintainer's trust before shipping a backdoor | see below |
 
@@ -94,87 +101,170 @@ Existing tools each cover part of this (`pip-audit` and `npm audit` for vulnerab
 tools for typosquats), and most bring their own dependency tree. depwatch covers both ecosystems
 and all of these checks in one readable file.
 
+## How it works
+
+### 1. The whole system
+
+![depwatch architecture: your project files go through readers, offline and online checks, and come out as one report](docs/architecture.svg)
+
+**In simple words:** depwatch reads your dependency files, turns every line into one tidy record
+(name, ecosystem, version, where it was written), runs two kinds of checks, and prints one report
+with the worst problems first.
+
+- **Offline checks** need nothing but the name and the files in `data/`, so they work on a plane:
+  is the name disguised, does it imitate a popular package, does the file mix package indexes?
+- **Online checks** ask the public registries about each package: does it exist, was this version
+  withdrawn, is it deprecated or abandoned, does OSV.dev know of vulnerabilities or malware?
+
+**Technical details:**
+
+| Part | How |
+|---|---|
+| Readers | `find_manifests` walks the folder (skipping `node_modules`, `.venv`, …); one parser per format turns lines into a frozen `Dep` dataclass, so a file reached twice (`-r` and the folder walk) is de-duplicated with `dict.fromkeys` |
+| Errors | every way a file can fail (encoding, JSON, TOML, missing `-r` target) becomes one `ManifestError` with the file and reason; the scan carries on and exits 2 |
+| Fetcher | JSON over HTTPS with a disk cache keyed by URL + request body; only the fields a check needs are stored; on any network error (including a response cut short) it uses an expired copy and says so |
+| Parallelism | registry lookups run on 8 threads (`ThreadPoolExecutor`); OSV gets all packages in one batch request |
+| Report | sorted high → low; names printed with non-ASCII escaped (`r\u0435quests`) so a disguise is visible and a Windows console cannot crash on it |
+
+### 2. How a name is checked
+
+![The six steps from a dependency name to a finding: read, normalise, hidden-character gate, deletion keys, index lookup, verify](docs/name-checks.svg)
+
+**In simple words:** to decide whether `reqeusts` imitates something, depwatch does not compare it
+with all 5,000 popular names. It makes every version of the name with one letter removed
+(`eqeusts`, `rqeusts`, `reeusts`, …) and looks those up in a prepared index; `requests` minus its
+`e` gives the same string, so it is found instantly. Then it checks the match is really one typo.
+
+**Technical details:**
+
+- **Normalise** with PEP 503 (lowercase; runs of `-`, `_`, `.` are the same).
+- **Hidden characters first.** Anything outside `A-Z a-z 0-9 . _ - @ /` is named by its Unicode
+  name, then the name is read back with NFKC normalisation followed by Unicode's official lookalike
+  table (`data/confusables.txt`, UTS #39). A disguised name is reported once and skips the other
+  name checks.
+- **SymSpell index** (Garbe, 2012). `Popular` is a dict of name → rank that also maps every
+  one-deletion of each popular name, plus the name without separators, back to that name. Two names
+  one typo apart always share a deletion, so candidates come from a few dictionary lookups:
+  11.7 s → 0.02 s per 1,000 names, with identical results.
+- **Verify** with Damerau-Levenshtein distance (a swapped pair counts as one typo), only for popular
+  names of 5+ letters; or the same name without separators (`crossenv` / `cross-env`, and
+  `babelcli` / `@babel/cli`, since `@` and `/` count as separators); or a squatter's affix
+  (`requests-python`). The standard way projects move into an npm scope (`babel-traverse` →
+  `@babel/traverse`) is exempt.
+- **Most popular wins:** candidates are tried in rank order, so `requestz` is reported against
+  `requests`.
+
+### 3. How we improve it: measured, not guessed
+
+![The benchmark loop: real data feeds one score; an idea is kept only if the score rises, the program stays within 300 lines and the tests pass](docs/benchmark-loop.svg)
+
+**In simple words:** every idea has to earn its lines. `python -m tests.benchmark_test` scores
+depwatch from 0 to 100 on real data, offline. An idea is kept only if the score goes up, the program
+stays within 300 lines and every test passes; otherwise it is dropped and the DEVLOG says why.
+
+**Technical details:**
+
+| Part (weight) | What is measured | Data |
+|---|---|---|
+| pair recall (30) | documented typosquats flagged by the name checks | 509 attacks with their targets, from the Typomind study (USENIX Security 2023) |
+| malware recall (15) | names reported as malicious since July 2026 that the *name checks* flag (OSV's own lookup is not counted, and rules are tuned only on older reports) | 238,000 OSV.dev `MAL-` reports |
+| false alarms (25) | alert rate on legitimate packages; 0% scores full, 5% scores zero | 10,000 random real PyPI projects; PyPI and npm packages just below the popular lists |
+| disguises (15) | disguised names caught *and* read back correctly | 1,800 generated from popular names with Unicode lookalikes, invisible and fullwidth characters |
+| robustness (10) | corrupted dependency files handled without a crash | 1,500 random corruptions |
+| speed (5) | time to check 1,000 names | — |
+| line gate | over 300 lines (official counting rules) scores 0 | — |
+
+Every recorded run is in [`tests/data/score_history.csv`](tests/data/score_history.csv):
+
+| Change | Score | Alert rate | Speed per 1,000 names |
+|---|---|---|---|
+| First measured version | 38.96 | 3.0% | 11.7 s |
+| SymSpell index + exact edit distance | 43.96 | 3.0% | 0.09 s |
+| One typo only, names of 5+ letters, scope confusion | 51.70 | 1.4% | 0.02 s |
+| Unicode lookalike table, data files, malware check for unpinned packages | 53.28 | 1.4% | 0.02 s |
+
+**What the numbers say honestly:** the name checks catch 17% of documented typosquats. 62% of those
+attacks target packages outside any top-15,000 list (mostly old npm attacks on obscure packages),
+which no popularity-based check can cover; of attacks whose target is in our lists, about 75% are
+caught. Bigger lists raised recall to 28% but also raised false alarms to 2.3–3.1%, so they lost on
+the score. The 1.4% alert rate is still above the ~0.5% that research tools such as TypoGard report
+for real installs.
+
 ## What it checks
 
 | Check | Severity | How |
 |---|---|---|
-| **hidden-characters** | high | Any character outside `A-Z a-z 0-9 . _ - @ /` is named (e.g. `U+0435 CYRILLIC SMALL LETTER IE`) and the name is shown as it *reads*, after Unicode NFKC folding plus a table of Cyrillic and Greek letters that look Latin |
-| **malware** | high | OSV.dev entries with a `MAL-` id (malicious-package reports) for the pinned version |
+| **hidden-characters** | high | Any character outside `A-Z a-z 0-9 . _ - @ /`, named and read back with NFKC + Unicode's lookalike table |
+| **malware** | high | OSV.dev `MAL-` reports. Pinned versions are checked exactly; unpinned packages are checked too, because malware reports cover every version |
 | **vulnerable** | high | Other OSV.dev advisories for the pinned version (PyPI and npm, one batch request) |
 | **missing** | high | The name is not published (or was unpublished): anyone could register it and the next install runs their code |
-| **lookalike** | medium | One typo from a popular package (two for names of 9+ letters), same name without separators (`crossenv` / `cross-env`), or a popular name with a squatter's affix (`requests-python`) |
+| **dependency-confusion** | high | `--extra-index-url` in a requirements file: pip installs the highest version from any index |
+| **lookalike** | medium | One typo from a popular package (5+ letters), the same name without separators or scope (`crossenv` / `cross-env`, `babelcli` / `@babel/cli`), or a popular name with a squatter's affix (`requests-python`) |
 | **withdrawn** | high (PyPI) / medium (npm) | The pinned version was yanked (PyPI) or deprecated (npm), with the maintainers' reason |
 | **deprecated** | medium | The package itself is deprecated (npm) or marked `Development Status :: 7 - Inactive` (PyPI) |
 | **unmaintained** | low | No release for 2+ years |
 
 Data sources: [PyPI JSON API](https://docs.pypi.org/api/json/), the npm registry,
-[OSV.dev](https://osv.dev), the top 5,000 PyPI packages from
-[top-pypi-packages](https://hugovk.dev/top-pypi-packages/) and the 2,000 npm packages with the most
-direct dependents from [ecosyste.ms](https://packages.ecosyste.ms).
+[OSV.dev](https://osv.dev), and the shipped snapshots described in [data/README.md](data/README.md).
 
 ## Design decisions
 
 - **One file, standard library only.** That is the Sprint rule, and also the security argument: no
   transitive dependencies to audit, and the whole program is readable in one sitting.
-- **Popularity for npm means direct dependents, not downloads.** Our first version ranked npm by
-  downloads and failed to flag `crossenv`, the most famous npm typosquat, because `cross-env` was not
-  in the top 2,000. Download charts are dominated by transitive helpers (`semver`, `ms`) that nobody
-  types. Ranking by how many packages list it directly moved `cross-env` to #47. (See
-  [DEVLOG.md](DEVLOG.md).)
-- **Damerau-Levenshtein distance**, so a swapped pair of letters (`reqeusts`) counts as one typo,
-  with an early exit so 5,000 comparisons per name stay fast in pure Python. Names under 4 letters
-  are skipped (`six`, `sax`, `ms`, `mx` are all real), and two typos are allowed only for 9+ letter
-  names.
-- **The most popular match wins.** The popular lists are kept in rank order, so `requestz` is
-  reported against `requests`, not some rarer neighbour.
+- **Data files instead of downloads.** Popularity lists and Unicode's lookalike table ship in
+  `data/`, like a spell checker's dictionary: the name checks work offline and the first run is
+  instant. The cost is a dated snapshot; `tests/build_datasets_test.py` regenerates it.
+- **Popularity for npm means direct dependents, not downloads.** Ranked by downloads, `cross-env` was
+  not in the top 2,000 and the famous `crossenv` typosquat went unflagged; download charts are
+  dominated by transitive helpers (`semver`, `ms`) that nobody types.
+- **One typo, 5+ letters.** Measured: allowing two typos or shorter names flagged siblings like
+  `google-cloud-dns` / `google-cloud-kms` and `pipx` / `pipex`, doubling false alarms for about 1% more
+  catches.
 - **No `re.IGNORECASE` for "normal" characters.** With that flag, `[a-z]` also matches the Kelvin
   sign `K` (U+212A) and the long s `ſ`, exactly the kind of character we hunt for. A test pins this.
-- **A disguised name is reported once.** `rеquests` is a hidden-character finding; it is not also
-  reported as missing or as a lookalike.
 - **Never silently "all clear".** Network failures fall back to an expired cache (and say so); with
   no cache, the check is listed under `not checked` and the exit code is 2. Broken files are
   reported, never crash the run.
-- **Only shaped data is cached.** The fetcher stores just the fields a check needs (e.g. names, not
-  whole npm documents), keyed by URL and request body.
-- **Registry lookups run in parallel** (8 threads); they dominate the run time on a cold cache.
 
 ## Challenges we hit
 
 All written down during the build in [DEVLOG.md](DEVLOG.md). The main ones:
 
-- npm popularity by downloads missed the most famous typosquat (above).
+- npm popularity by downloads missed the most famous typosquat.
 - `re.IGNORECASE` let the Kelvin sign through as a normal `K`.
-- The tool crashed on its own example: a Windows console (cp1252) cannot print `rеquests`, so the
-  hidden-character finding raised `UnicodeEncodeError`. Names are now printed escaped
-  (`r\u0435quests`), which also shows where the fake letter is.
-- A requirements file reached both through `-r` and by the folder walk produced every finding twice.
-- The first complete version was 381 lines, 81 over the limit. The DEVLOG lists what we cut and
-  why, without packing lines together.
-- With the network down, the first version exited 0 after skipping every check.
+- The tool crashed on its own example: a Windows console (cp1252) cannot print `rеquests`. Names are
+  now printed escaped (`r\u0435quests`), which also shows where the fake letter is.
+- The benchmark found a crash first: a server cut a 6 MB response short and `IncompleteRead`
+  bypassed the cache fallback.
+- Two ideas that looked good lost on the benchmark: SymSpell's own distance (false alarms 3.0% → 4.6%)
+  and bigger popular lists. Applying Unicode's lookalike table before normalisation turned a
+  fullwidth `ｍ` into `rn`.
+- The official line counter, run on Windows, counted our benchmark as program code (492 lines); the
+  benchmark tools are now named `*_test.py`, which it skips on every OS.
+- The first complete version was 381 lines, 81 over the limit. The DEVLOG lists what we cut and why,
+  without packing lines together.
 
 ## Limitations
 
 - **Only direct dependencies.** Lockfiles (`package-lock.json`, `poetry.lock`) are not read, so
   packages pulled in by your dependencies are not checked.
-- **Vulnerabilities need exact versions.** Ranges like `>=2.0` are not resolved; the report says how
-  many packages were skipped for this. Pin with `pip freeze` or a lockfile to include them.
+- **Vulnerabilities need exact versions.** Ranges like `>=2.0` are checked for malware reports only;
+  the report says how many. Pin with `pip freeze` or a lockfile to include them.
 - **Lookalikes are a signal, not a verdict.** A real but unpopular package can sit one letter from a
   popular one (`tensorflow-gpu` vs `tensorflow-cpu`); that is why lookalikes are *medium* and
-  `--ignore` exists.
-- **Only the most popular names are compared**: 5,000 on PyPI and 2,000 on npm.
-- **OSV.dev takes up to 1,000 queries per batch**; with more pinned packages, the vulnerability check
-  is reported as skipped.
+  `--ignore` exists. Measured alert rate: 1.4%.
+- **Only the most popular names are compared**: 5,000 on PyPI and 2,000 on npm, from dated snapshots.
+- **OSV.dev takes up to 1,000 queries per batch**; with more packages, the vulnerability check is
+  reported as skipped.
 - **It flags risk signals, not proven malware**, apart from OSV's own malware reports. It does not
   read package code.
-- **It relies on public services** (PyPI, npm, OSV.dev, ecosyste.ms, top-pypi-packages); results are
-  only as current as they are.
 
 ## How we used AI tools
 
-We used Claude Code (Anthropic's coding assistant) throughout: to research the problem and past
-incidents, to draft the code and tests, and to cut the program down to the line limit. We chose the
-idea and the scope, ran every change, read the code, and can explain each part. Every problem in
-the DEVLOG is something that actually happened while building.
+We used Claude Code (Anthropic's coding assistant) throughout: to research the problem, papers and
+past incidents, to draft the code, tests, benchmark and diagrams, and to cut the program down to the
+line limit. We chose the idea and the scope, ran every change, read the code, and can explain each
+part. Every problem in the DEVLOG is something that actually happened while building.
 
 ## Line count
 
@@ -182,8 +272,8 @@ Measured with the official counter: put `sprint_count.py` from the brief in the 
 and run `python3 sprint_count.py`.
 
 ```
-   292  depwatch.py
-   292  TOTAL of 300: inside the limit
+   297  depwatch.py
+   297  TOTAL of 300: inside the limit
 ```
 
-Tests (`tests/`), docs and the example's data files are free under the Sprint rules.
+Tests and the benchmark (`tests/`), docs, diagrams and data files are free under the Sprint rules.
