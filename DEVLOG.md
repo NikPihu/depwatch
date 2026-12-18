@@ -170,3 +170,6 @@ Each entry: what happened, why, and what we changed. Nothing here is written aft
   7 and broke hundreds, because the table maps a fullwidth hyphen to the Japanese long-vowel mark `ー`.
   These 7 are ambiguous (`1` vs `l`, `I` vs `l`) rather than wrong, so the ordering stays as it was.
   Line of work closed.
+- **README and diagrams refreshed** with the current numbers (score 57.26, alert rate 0.9%, pair
+  recall 22%, 66% of attacks whose target is in our lists), the new rules, a "How it is tested"
+  section and the red-team findings.

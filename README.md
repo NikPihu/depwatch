@@ -8,7 +8,7 @@ deprecated or abandoned packages, known vulnerabilities, malware reports, and pi
 invite dependency confusion.
 
 It is **one Python file with no dependencies of its own**: nothing to install, no account, no
-server. A tool that checks your supply chain should not add to it, and at 297 lines you can read
+server. A tool that checks your supply chain should not add to it, and at 298 lines you can read
 the whole thing before you trust it.
 
 ```
@@ -51,6 +51,7 @@ python depwatch.py examples/risky-project     # the deliberately risky example
 python depwatch.py path/to/your/project       # a folder, or a single dependency file
 python -m unittest                            # the test suite (no network needed)
 python -m tests.benchmark_test                # the score, measured on real data (offline, ~7 s)
+python -m tests.redteam_test                  # 18 hostile inputs against the CLI
 ```
 
 Keep `depwatch.py` next to its `data/` folder (popularity lists and Unicode's lookalike table).
@@ -146,11 +147,12 @@ with all 5,000 popular names. It makes every version of the name with one letter
   one-deletion of each popular name, plus the name without separators, back to that name. Two names
   one typo apart always share a deletion, so candidates come from a few dictionary lookups:
   11.7 s → 0.02 s per 1,000 names, with identical results.
-- **Verify** with Damerau-Levenshtein distance (a swapped pair counts as one typo), only for popular
-  names of 5+ letters; or the same name without separators (`crossenv` / `cross-env`, and
-  `babelcli` / `@babel/cli`, since `@` and `/` count as separators); or a squatter's affix
-  (`requests-python`). The standard way projects move into an npm scope (`babel-traverse` →
-  `@babel/traverse`) is exempt.
+- **Verify.** A typo match needs exactly one wrong, missing, extra or swapped letter (a linear check:
+  skip the shared start, compare the rest), a popular name of 5+ letters, the same first letter, and,
+  if a letter was replaced, a neighbouring key on the keyboard or a vowel for a vowel. Other matches:
+  the same name without separators (`crossenv` / `cross-env`, and `babelcli` / `@babel/cli`, since `@`
+  and `/` count as separators), or a squatter's affix (`requests-python`, `jquery.js`, `axios-http`).
+  The standard way projects move into an npm scope (`babel-traverse` → `@babel/traverse`) is exempt.
 - **Most popular wins:** candidates are tried in rank order, so `requestz` is reported against
   `requests`.
 
@@ -182,13 +184,27 @@ Every recorded run is in [`tests/data/score_history.csv`](tests/data/score_histo
 | SymSpell index + exact edit distance | 43.96 | 3.0% | 0.09 s |
 | One typo only, names of 5+ letters, scope confusion | 51.70 | 1.4% | 0.02 s |
 | Unicode lookalike table, data files, malware check for unpinned packages | 53.28 | 1.4% | 0.02 s |
+| Same first letter | 54.31 | 1.1% | 0.02 s |
+| A replaced letter must be a neighbouring key (or a vowel) | 55.42 | 0.9% | 0.02 s |
+| npm list 2,000 → 5,000 names | 57.02 | 0.9% | 0.02 s |
+| More squatter affixes (`.js`, `js`, `-http`, `-dev`) | 57.26 | 0.9% | 0.02 s |
 
-**What the numbers say honestly:** the name checks catch 17% of documented typosquats. 62% of those
-attacks target packages outside any top-15,000 list (mostly old npm attacks on obscure packages),
-which no popularity-based check can cover; of attacks whose target is in our lists, about 75% are
-caught. Bigger lists raised recall to 28% but also raised false alarms to 2.3–3.1%, so they lost on
-the score. The 1.4% alert rate is still above the ~0.5% that research tools such as TypoGard report
-for real installs.
+**What the numbers say honestly:** the name checks catch 22% of documented typosquats. 320 of the 509
+attacks target packages outside even our 15,000 / 10,000-name snapshots (mostly old npm attacks on
+obscure packages), which no popularity-based check can cover; of the 167 whose target is in the lists
+depwatch uses, 111 (66%) are caught. Most other misses are by design: one campaign of ~20 `js-sha3`
+variants with far-apart letters, targets under 5 letters (`tar`, `gulp`), and swaps of meaning rather
+than spelling (`discord.app`). The 0.9% alert rate is close to, but still above, the ~0.5% that
+research tools such as TypoGard report for real installs.
+
+## How it is tested
+
+| Command | What it proves |
+|---|---|
+| `python -m unittest` | 59 tests: every parser edge case, every check, the CLI end to end with canned network answers, every bug found so far, and the oracle comparison (~20 s) |
+| `DEPWATCH_FULL_FUZZ=1 python -m unittest tests.test_oracle` | the same oracle comparison on 9,000 names (~1 min) |
+| `python -m tests.redteam_test` | 18 hostile inputs against the real CLI: deep `-r` chains, byte-order marks, UTF-16, binary files, 10 MB lines, JSON nested 100,000 deep, corrupted caches, odd names |
+| `python -m tests.benchmark_test` | the score on real data (see above) |
 
 ## What it checks
 
@@ -199,7 +215,7 @@ for real installs.
 | **vulnerable** | high | Other OSV.dev advisories for the pinned version (PyPI and npm, one batch request) |
 | **missing** | high | The name is not published (or was unpublished): anyone could register it and the next install runs their code |
 | **dependency-confusion** | high | `--extra-index-url` in a requirements file: pip installs the highest version from any index |
-| **lookalike** | medium | One typo from a popular package (5+ letters), the same name without separators or scope (`crossenv` / `cross-env`, `babelcli` / `@babel/cli`), or a popular name with a squatter's affix (`requests-python`) |
+| **lookalike** | medium | One typo from a popular package (5+ letters, same first letter, a replaced letter must be a neighbouring key), the same name without separators or scope (`crossenv` / `cross-env`, `babelcli` / `@babel/cli`), or a popular name with a squatter's affix (`requests-python`, `jquery.js`) |
 | **withdrawn** | high (PyPI) / medium (npm) | The pinned version was yanked (PyPI) or deprecated (npm), with the maintainers' reason |
 | **deprecated** | medium | The package itself is deprecated (npm) or marked `Development Status :: 7 - Inactive` (PyPI) |
 | **unmaintained** | low | No release for 2+ years |
@@ -217,9 +233,14 @@ Data sources: [PyPI JSON API](https://docs.pypi.org/api/json/), the npm registry
 - **Popularity for npm means direct dependents, not downloads.** Ranked by downloads, `cross-env` was
   not in the top 2,000 and the famous `crossenv` typosquat went unflagged; download charts are
   dominated by transitive helpers (`semver`, `ms`) that nobody types.
-- **One typo, 5+ letters.** Measured: allowing two typos or shorter names flagged siblings like
-  `google-cloud-dns` / `google-cloud-kms` and `pipx` / `pipex`, doubling false alarms for about 1% more
-  catches.
+- **One typo, 5+ letters, same first letter, neighbouring keys.** Each measured: two typos or shorter
+  names flagged siblings like `google-cloud-dns` / `google-cloud-kms` and `pipx` / `pipex`; people
+  rarely mistype a first letter (`yaql` / `yarl` are both real); and one far-apart wrong letter
+  (`requemts`) is more often a different word than a slip. Together: alert rate 3.0% → 0.9%.
+- **Proved, not assumed.** The fast path (index + linear one-typo check) is compared in
+  `tests/test_oracle.py` with a slow reference that checks every popular name with a textbook
+  edit-distance table: identical answers on 9,000 fuzzed names and 20,000 random pairs. Three planted
+  bugs each made that test fail.
 - **No `re.IGNORECASE` for "normal" characters.** With that flag, `[a-z]` also matches the Kelvin
   sign `K` (U+212A) and the long s `ſ`, exactly the kind of character we hunt for. A test pins this.
 - **Never silently "all clear".** Network failures fall back to an expired cache (and say so); with
@@ -241,6 +262,10 @@ All written down during the build in [DEVLOG.md](DEVLOG.md). The main ones:
   fullwidth `ｍ` into `rn`.
 - The official line counter, run on Windows, counted our benchmark as program code (492 lines); the
   benchmark tools are now named `*_test.py`, which it skips on every OS.
+- A red-team pass (`tests/redteam_test.py`, 18 hostile inputs) broke 5 things: a 1,500-file `-r` chain
+  (crash, then a hang), a UTF-8 byte-order mark (`requests` flagged as disguised), JSON nested 100,000
+  deep (crash), a 10 MB package name (hang: the typo index is quadratic in name length) and a corrupted
+  cache file. All fixed, each now a unit test.
 - The first complete version was 381 lines, 81 over the limit. The DEVLOG lists what we cut and why,
   without packing lines together.
 
@@ -252,7 +277,7 @@ All written down during the build in [DEVLOG.md](DEVLOG.md). The main ones:
   the report says how many. Pin with `pip freeze` or a lockfile to include them.
 - **Lookalikes are a signal, not a verdict.** A real but unpopular package can sit one letter from a
   popular one (`tensorflow-gpu` vs `tensorflow-cpu`); that is why lookalikes are *medium* and
-  `--ignore` exists. Measured alert rate: 1.4%.
+  `--ignore` exists. Measured alert rate: 0.9%.
 - **Only the most popular names are compared**: 5,000 on PyPI and 5,000 on npm, from dated snapshots.
 - **OSV.dev takes up to 1,000 queries per batch**; with more packages, the vulnerability check is
   reported as skipped.
@@ -272,8 +297,8 @@ Measured with the official counter: put `sprint_count.py` from the brief in the 
 and run `python3 sprint_count.py`.
 
 ```
-   297  depwatch.py
-   297  TOTAL of 300: inside the limit
+   298  depwatch.py
+   298  TOTAL of 300: inside the limit
 ```
 
 Tests and the benchmark (`tests/`), docs, diagrams and data files are free under the Sprint rules.
