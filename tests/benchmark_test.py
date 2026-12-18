@@ -124,14 +124,17 @@ def robustness(cases=1500):
     rng = random.Random(5)
     seeds = {"requirements.txt": "requests==2.31.0\nflask[async]>=2 ; python_version>'3.8'\n-r more.txt\n",
              "package.json": '{"dependencies": {"react": "18.2.0", "x": "npm:@a/b@1.0.0"}, "devDependencies": {}}',
-             "pyproject.toml": '[project]\ndependencies = ["httpx==0.27"]\n[project.optional-dependencies]\nd = ["a"]\n'}
+             "pyproject.toml": '[project]\ndependencies = ["httpx==0.27"]\n[project.optional-dependencies]\nd = ["a"]\n',
+             "package-lock.json": '{"lockfileVersion": 3, "packages": {"": {}, "node_modules/a": {"version": "1.0.0"}, '
+                                  '"node_modules/a/node_modules/@s/b": {"version": "2.0.0", "link": true}}}',
+             "requirements-bom.txt": "\ufeffrequests==2.0\r\nflask\r\n--extra-index-url https://x\r\n"}
     crashes = 0
     with tempfile.TemporaryDirectory() as tmp:
         for i in range(cases):
             name = rng.choice(list(seeds))
             path = os.path.join(tmp, name)
-            with open(path, "wb") as f:
-                f.write(mutate(seeds[name], rng).encode("utf-8", "surrogatepass"))
+            with open(path, "wb") as f:  # a fifth of the files in UTF-16, which some Windows editors write
+                f.write(mutate(seeds[name], rng).encode("utf-16" if rng.random() < 0.2 else "utf-8", "surrogatepass"))
             try:
                 for found, parser in depwatch.find_manifests(path):
                     parser(found)

@@ -9,3 +9,4 @@ time_utc,commit,score,pair_recall,osv_recall,false_alarms,disguises,robustness,s
 2026-12-18 20:06,3a06901,57.02,0.2083,0.0162,0.8233,0.9961,1.0000,1.0000,0.0088,299,"npm popular list 2,000 -> 5,000 (affordable now that false alarms are lower)"
 2026-12-18 20:25,8dafb7b,57.26,0.2220,0.0162,0.8167,0.9961,1.0000,1.0000,0.0092,298,"more squatter affixes: .js, js, -http, -dev"
 2026-12-18 20:38,d08dd72,57.26,0.2220,0.0162,0.8167,0.9961,1.0000,1.0000,0.0092,300,"package-lock.json support (installed packages: OSV in batches of 1,000)"
+2026-12-18 20:40,1476ae0,57.26,0.2220,0.0162,0.8167,0.9961,1.0000,1.0000,0.0092,300,"fuzz seeds: package-lock.json, BOM + CRLF requirements, 20% UTF-16"

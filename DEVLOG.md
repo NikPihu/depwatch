@@ -182,3 +182,6 @@ Each entry: what happened, why, and what we changed. Nothing here is written aft
   lockfile is no longer "skipped". Lines: the redundant `name @ url` check (URLs are already caught by
   `://`) and three assign-then-test pairs rewritten with `:=` paid for it. **Exactly 300 lines.** Score
   unchanged (57.26): the benchmark measures name checks, not lockfiles; three new tests cover it.
+- **Wider fuzzing in the benchmark:** the robustness part now also corrupts `package-lock.json` files
+  and a requirements file with a byte-order mark, CRLF line endings and `--extra-index-url`, and writes
+  a fifth of all files as UTF-16. 3,000 corruptions, no crashes; score unchanged (57.26).
