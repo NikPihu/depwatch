@@ -133,3 +133,10 @@ Each entry: what happened, why, and what we changed. Nothing here is written aft
   below the list, and at 8,000 only 2,000 of them remain, so part of that gain could be the test set
   shrinking. We took 5,000 and added a guard to the benchmark that fails if a list size leaves fewer
   than 2,000 "just below" names. **Score 55.42 → 57.02.**
+- **Oracle fuzz test** (`tests/test_oracle.py`). The fast path (SymSpell index + edit distance) is
+  compared with a slow reference that applies the same rules to *every* popular name with a textbook
+  edit-distance table. 9,000 random and mutated names on six seeds (PyPI and npm) plus 3,000 random
+  string pairs: identical answers. To check the test itself bites, three bugs were planted one at a
+  time (index without the separator-free key; deletions skipping the last letter; swaps not counted):
+  each one failed the test. The default run uses 400 names per seed to keep `python -m unittest`
+  around 20 s; `DEPWATCH_FULL_FUZZ=1` runs the full 1,500.
