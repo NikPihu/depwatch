@@ -13,7 +13,7 @@ the whole thing before you trust it.
 
 ```
 $ python depwatch.py examples/risky-project
-depwatch 0.1.0: 15 packages in 3 files, 23 findings
+depwatch 0.1.0: 18 packages in 4 files, 25 findings
 
 HIGH    --extra-index-url (pip)  examples/risky-project/requirements.txt:2
         dependency-confusion: pip mixes this index with public PyPI and installs whichever has the highest version
