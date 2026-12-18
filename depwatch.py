@@ -12,21 +12,12 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 
 VERSION = "0.1.0"
-# ecosyste.ms rejects anonymous clients and asks for a descriptive agent with a project URL.
-HEADERS = {"User-Agent": f"depwatch/{VERSION} (+https://github.com/NikPihu/depwatch)",
-           "Content-Type": "application/json"}
-PYPI_TOP = "https://hugovk.dev/top-pypi-packages/top-pypi-packages.min.json"
-# npm is ranked by how many packages depend on it directly, not by downloads: download charts are
-# topped by transitive helpers (semver, ms) that nobody types, and missed cross-env, the target of
-# the 2017 "crossenv" typosquat. Direct dependents measure which names people actually type.
-NPM_TOP = ("https://packages.ecosyste.ms/api/v1/registries/npmjs.org/packages"
-           "?sort=dependent_packages_count&order=desc&per_page=1000&page={}")
+# Registries are asked to identify clients; a descriptive agent with a project URL is the convention.
+HEADERS = {"User-Agent": f"depwatch/{VERSION} (+https://github.com/NikPihu/depwatch)"}
+# Data files shipped next to this script: popularity snapshots and Unicode's lookalike table (data/README.md).
+DATA = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data")
 OSV_BATCH = "https://api.osv.dev/v1/querybatch"
-DAY, STALE_YEARS, SEVERITIES = 86400, 2, ("low", "medium", "high")
-TOP = {"PyPI": 5000, "npm": 2000}  # how many popular names each lookalike check compares against
-# Cyrillic and Greek letters drawn identically to Latin ones. Unicode normalisation (NFKC) does not
-# map these to Latin, which is why attackers use them, so they are listed here explicitly.
-HOMOGLYPHS = str.maketrans("аеорсхуіјѕԁһӏοαν", "aeopcxyijsdhloav")
+DAY, STALE_YEARS, SEVERITIES, TOP = 86400, 2, ("low", "medium", "high"), {"PyPI": 5000, "npm": 2000}
 # Spelled out in both cases on purpose: with re.IGNORECASE, [a-z] also matches the Kelvin sign (U+212A)
 # and the long s (U+017F), which would let exactly the characters we hunt for pass as normal letters.
 NAME_CHARS = re.compile(r"[A-Za-z0-9._@/-]")
@@ -201,14 +192,11 @@ def normalize(name, ecosystem):
     return re.sub(r"[-_.]+", "-", name.lower()) if ecosystem == "PyPI" else name.lower()
 
 
-def popular(fetcher, ecosystem):
-    """The TOP[ecosystem] most popular names, ranked. npm pages take 15-30 s each, hence the weekly cache."""
-    if ecosystem == "PyPI":
-        names = fetcher.get(PYPI_TOP, 7 * DAY, lambda data: [row["project"] for row in data["rows"]])
-    else:
-        names = [name for page in range(1, TOP["npm"] // 1000 + 1)
-                 for name in fetcher.get(NPM_TOP.format(page), 7 * DAY, lambda data: [p["name"] for p in data])]
-    return Popular(names[:TOP[ecosystem]], ecosystem)
+def popular(ecosystem):
+    """The TOP[ecosystem] most popular names, from the snapshot in data/ (one name per line, in rank order).
+    Shipped rather than downloaded: works offline, and the first run does not wait a minute for npm."""
+    with open(os.path.join(DATA, f"popular-{ecosystem.lower()}.txt"), encoding="utf-8") as f:
+        return Popular(f.read().split()[:TOP[ecosystem]], ecosystem)
 
 
 def deletions(word, depth):
@@ -246,11 +234,30 @@ def typos(a, b):
     return prev[-1]
 
 
+def lookalikes(path=os.path.join(DATA, "confusables.txt")):
+    """Unicode's official table of lookalike characters (UTS #39, shipped as the data file confusables.txt),
+    as a str.translate table from each non-ASCII character to the text it imitates. Normalisation (NFKC)
+    alone leaves Cyrillic, Greek, Cherokee and other lookalikes as they are."""
+    if not os.path.exists(path):
+        return {}  # depwatch.py copied without data/: odd characters are still caught, just read back less well
+    with open(path, encoding="utf-8-sig") as f:
+        rows = [line.split("#", 1)[0].split(";") for line in f]
+    return {int(r[0], 16): "".join(chr(int(h, 16)) for h in r[1].split())
+            for r in rows if len(r) > 2 and int(r[0], 16) > 127}
+
+
+LOOKALIKES = lookalikes()
+
+
 def check_hidden(dep):
     """Flag names with characters a registry name never needs: other scripts, invisible characters."""
     odd = dict.fromkeys(c for c in dep.name if not NAME_CHARS.fullmatch(c))
     listed = ", ".join(f"U+{ord(c):04X} {unicodedata.name(c, 'UNNAMED')}" for c in odd)
-    shown = "".join(c for c in unicodedata.normalize("NFKC", dep.name).translate(HOMOGLYPHS) if NAME_CHARS.match(c))
+    # NFKC first (fullwidth and styled letters become plain ones), then Unicode's lookalike table for the
+    # rest, twice, because some entries point at another non-ASCII character. The other order turns a
+    # fullwidth "m" into "rn", which UTS #39 lists as its lookalike.
+    readable = unicodedata.normalize("NFKC", dep.name).translate(LOOKALIKES).translate(LOOKALIKES).lower()
+    shown = "".join(c for c in readable if NAME_CHARS.match(c))
     return [Finding(dep, "high", "hidden-characters", f"name contains {listed}; it reads as \"{shown}\"",
                     f"retype the name by hand as \"{shown}\" and confirm that is the package you meant")] if odd else []
 
@@ -271,8 +278,8 @@ def check_lookalike(dep, ranks):
         moved = UNSCOPE.sub(r"\1-", name) == UNSCOPE.sub(r"\1-", target)
         if typo or SEPARATORS.sub("", target) == squashed and not moved or stem == target:
             how, rank = "1 typo away from" if typo else "a variant of", ranks[target] + 1
-            return [Finding(dep, "medium", "lookalike", f"\"{dep.name}\" is {how} \"{target}\" (#{rank} most popular "
-                            f"on {dep.ecosystem})", f"if you meant \"{target}\", fix it; if not, use --ignore {dep.name}")]
+            message = f"\"{dep.name}\" is {how} \"{target}\" (#{rank} most popular on {dep.ecosystem})"
+            return [Finding(dep, "medium", "lookalike", message, f"fix it if you meant \"{target}\"; else --ignore it")]
     return []
 
 
@@ -322,13 +329,16 @@ def check_health(dep, facts, now):
 
 
 def check_vulns(deps, fetcher):
-    """Ask OSV.dev about every dependency pinned to an exact version, in one batch request.
-    OSV accepts up to 1,000 queries per batch; a bigger project gets this check reported as skipped."""
-    pinned, found = [d for d in deps if d.version], []
+    """Ask OSV.dev about every dependency in one batch request. Pinned versions are checked for both
+    vulnerabilities and malware; without a version, OSV returns advisories for any version, of which only
+    malware reports (which cover every version) apply. OSV takes up to 1,000 queries per batch; bigger
+    projects get this check reported as skipped."""
+    found = []
     body = {"queries": [{"package": {"name": normalize(d.name, d.ecosystem), "ecosystem": d.ecosystem},
-                         "version": d.version} for d in pinned]}
+                         **({"version": d.version} if d.version else {})} for d in deps]}
     results = fetcher.get(OSV_BATCH, DAY, lambda r: [[v["id"] for v in x.get("vulns", [])] for x in r["results"]], body)
-    for d, ids in zip(pinned, results):
+    for d, all_ids in zip(deps, results):
+        ids = all_ids if d.version else [i for i in all_ids if i.startswith("MAL-")]
         malware = [i for i in ids if i.startswith("MAL-")]  # OSV's prefix for malicious-package reports
         link = f"https://osv.dev/vulnerability/{(malware or ids or [''])[0]}"
         if malware:
@@ -352,29 +362,24 @@ def scan(root, fetcher, ignore=frozenset()):
     # dict.fromkeys drops repeats: a file reached both by -r and by the folder walk is read twice.
     ignore = {normalize(name, "PyPI") for name in ignore}  # PyPI's rules: case and separators do not matter
     deps = [d for d in dict.fromkeys(deps) if normalize(d.name, "PyPI") not in ignore]
-    ranks = {}
-    for ecosystem in sorted({d.ecosystem for d in deps}):
+
+    def safely(skipped_check, fallback, fetch, *args):
+        """Fetch data for one check; if it cannot be fetched, record which check was skipped instead."""
         try:
-            ranks[ecosystem] = popular(fetcher, ecosystem)
-        except NetworkError:
-            ranks[ecosystem] = Popular([], ecosystem)
-            skipped.add(f"lookalike check for {ecosystem} (popularity list unavailable)")
+            return fetch(*args)
+        except (NetworkError, OSError):  # OSError: a data file is missing
+            skipped.add(skipped_check)
+            return fallback
+    ranks = {eco: safely(f"lookalike check for {eco} (data/popular-{eco.lower()}.txt missing)", Popular([], eco),
+                         popular, eco) for eco in {d.ecosystem for d in deps}}
     hidden = {d: check_hidden(d) for d in deps}  # a disguised name is reported once, not again as missing
     findings += [f for d in deps for f in hidden[d] or check_lookalike(d, ranks[d.ecosystem])]
     clean, now = [d for d in deps if not hidden[d]], datetime.now(timezone.utc)
-
-    def health(dep):
-        try:
-            return check_health(dep, registry_facts(dep.name, dep.ecosystem, fetcher), now)
-        except NetworkError:
-            skipped.add(f"health check for some {dep.ecosystem} packages (registry unreachable)")
-            return []
     with ThreadPoolExecutor(max_workers=8) as pool:  # one registry call per package dominates run time
-        findings += [f for found in pool.map(health, clean) for f in found]
-    try:
-        findings += check_vulns(clean, fetcher)
-    except NetworkError:
-        skipped.add("vulnerability check (OSV.dev unreachable)")
+        facts = list(pool.map(lambda d: safely(f"health check for some {d.ecosystem} packages (registry unreachable)",
+                                               NetworkError, registry_facts, d.name, d.ecosystem, fetcher), clean))
+    findings += [f for d, fact in zip(clean, facts) if fact is not NetworkError for f in check_health(d, fact, now)]
+    findings += safely("vulnerability check (OSV.dev unreachable)", [], check_vulns, clean, fetcher)
     findings.sort(key=lambda f: (-SEVERITIES.index(f.severity), f.dep.source, f.dep.name))
     return deps, findings, problems, sorted(skipped), files
 
@@ -384,25 +389,23 @@ def report(deps, findings, problems, skipped, files, stale):
     packages, count = len({(d.name, d.ecosystem) for d in deps}), len(findings)
     lines = [f"depwatch {VERSION}: {packages} packages in {len(files)} files, {count} finding{'s' * (count != 1)}", ""]
     for f in findings:
-        # Escape non-ASCII so a disguised name shows where the odd character sits (rеquests).
+        # Escape non-ASCII so a disguised name shows where the odd character sits (r\u0435quests).
         name = f.dep.name.encode("ascii", "backslashreplace").decode() + (f"=={f.dep.version}" if f.dep.version else "")
         lines += [f"{f.severity.upper():<7} {name} ({f.dep.ecosystem})  {f.dep.source}",
                   f"        {f.check}: {f.message}", f"        fix: {f.fix}", ""]
     unpinned = sum(1 for d in deps if not d.version)
     notes = [f"could not read {p}" for p in problems] + [f"not checked: {s}" for s in skipped]
     notes += ["some results come from an expired cache because the network was unavailable"] * stale
-    notes += [f"{unpinned} packages have no exact version, so they were not checked for known vulnerabilities "
-              "(pin versions, e.g. with pip freeze, to include them)"] * bool(unpinned)
+    notes += [f"{unpinned} packages have no exact version, so they were checked for malware reports but not for "
+              "known vulnerabilities (pin versions, e.g. with pip freeze, to include them)"] * bool(unpinned)
     return "\n".join(lines + [f"note: {n}" for n in notes])
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="depwatch", description=__doc__.splitlines()[0])
     parser.add_argument("path", nargs="?", default=".", help="project folder or one dependency file (default: .)")
-    parser.add_argument("--ignore", action="append", default=[], metavar="NAME",
-                        help="trust this package and skip all checks for it (repeatable)")
-    parser.add_argument("--fail-on", choices=SEVERITIES, default="medium",
-                        help="exit with code 1 if any finding is at least this severe (default: medium)")
+    parser.add_argument("--ignore", action="append", default=[], metavar="NAME", help="trust a package (repeatable)")
+    parser.add_argument("--fail-on", choices=SEVERITIES, default="medium", help="exit 1 at this severity or above")
     parser.add_argument("--offline", action="store_true", help="use only cached data, never the network")
     args = parser.parse_args(argv)
     fetcher = Fetcher(os.environ.get("DEPWATCH_CACHE") or os.path.expanduser("~/.cache/depwatch"), args.offline)

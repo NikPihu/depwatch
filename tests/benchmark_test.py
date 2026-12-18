@@ -78,7 +78,7 @@ def counted_lines(path):
 def confusable_letters():
     """Unicode's official lookalikes for each lowercase letter and digit (confusables.txt, UTS #39)."""
     table = {}
-    with open(os.path.join(DATA, "confusables.txt"), encoding="utf-8-sig") as f:
+    with open(os.path.join(depwatch.DATA, "confusables.txt"), encoding="utf-8-sig") as f:
         for line in f:
             fields = line.split("#", 1)[0].split(";")
             if len(fields) >= 2 and fields[0].strip():
@@ -153,7 +153,8 @@ def speed(ranks, names):
 
 
 def run():
-    popular = {"PyPI": [r[0] for r in load("popular_pypi.csv.gz")], "npm": [r[0] for r in load("popular_npm.csv.gz")]}
+    popular = {eco: open(os.path.join(depwatch.DATA, f"popular-{eco.lower()}.txt"), encoding="utf-8").read().split()
+               for eco in ("PyPI", "npm")}
     ranks = {eco: depwatch.Popular(names[:depwatch.TOP[eco]], eco) for eco, names in popular.items()}
     m = {}
     pairs = load("typosquat_pairs.csv.gz")

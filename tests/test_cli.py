@@ -26,7 +26,7 @@ def fake_download(url, body=None):
         return [{"name": "lodash"}, {"name": "cross-env"}] if url.endswith("page=1") else []
     if "osv.dev" in url:
         vulns = {("jinja2", "2.4.1"): ["GHSA-1"], ("evilpkg", "1.0.0"): ["MAL-2025-1"]}
-        return {"results": [{"vulns": [{"id": i} for i in vulns.get((q["package"]["name"], q["version"]), [])]}
+        return {"results": [{"vulns": [{"id": i} for i in vulns.get((q["package"]["name"], q.get("version")), [])]}
                             for q in body["queries"]]}
     if url.startswith("https://pypi.org/pypi/"):
         name = url.split("/")[4]
@@ -107,8 +107,9 @@ class Cli(unittest.TestCase):
         self.write("requirements.txt", "jinja2==2.4.1\n")
         code, out = self.run_cli(download=urllib.error.URLError("offline"))
         self.assertEqual(code, 2)  # incomplete scan: never reported as a clean pass
-        for skipped in ["lookalike check for PyPI", "health check for some PyPI", "vulnerability check"]:
+        for skipped in ["health check for some PyPI", "vulnerability check"]:
             self.assertIn(f"not checked: {skipped}", out)
+        self.assertNotIn("lookalike check", out)  # popularity lists ship with depwatch: no network needed
 
     def test_empty_folder_and_missing_path_are_usage_errors(self):
         with self.assertRaises(SystemExit) as raised, contextlib.redirect_stderr(io.StringIO()):

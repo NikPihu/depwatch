@@ -89,3 +89,17 @@ Each entry: what happened, why, and what we changed. Nothing here is written aft
   own test caught. `@` and `/` now count as separators. That flagged legitimate migrations
   (`babel-traverse` → `@babel/traverse`, `koa-router` → `@koa/router`), so the exact `x-y` ↔ `@x/y`
   pattern is exempt. **Score 51.70.**
+- **Unicode's official lookalike table.** All disguises were *detected*, but only 89% were read back
+  correctly: our hand-made table knew 16 Cyrillic and Greek letters, and the benchmark's disguises use
+  Unicode's full list (Cherokee, Deseret, mathematical letters...). Shipping `confusables.txt` (UTS #39)
+  as a data file took read-back to 99.6%. First attempt made it *worse* (83%): applying the table
+  before NFKC normalisation turned a fullwidth `ｍ` into `rn`, which Unicode lists as its lookalike.
+- **Malware check for unpinned packages.** OSV answers queries without a version with every advisory
+  for the package. Malware reports cover every version, so unpinned dependencies are now checked for
+  malware too; before, anything without `==` was never checked at all.
+- **Popularity lists ship as data files** (`data/`), like a spell checker's dictionary, instead of being
+  downloaded: 9 fewer lines, the lookalike check works offline, and the first run no longer waits
+  ~30 s for npm. **Score 53.28, 291 lines.**
+- **The official counter misread our benchmark on Windows.** It recognises test files by the `tests/`
+  folder, splitting paths on `\`, while git lists them with `/`; it counted the benchmark as program
+  code (492 lines). The benchmark tools are now named `*_test.py`, which it recognises on every OS.

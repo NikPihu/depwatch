@@ -22,6 +22,9 @@ import zipfile
 import depwatch
 
 OUT = os.path.join(os.path.dirname(__file__), "data")
+PYPI_TOP = "https://hugovk.dev/top-pypi-packages/top-pypi-packages.min.json"
+NPM_TOP = ("https://packages.ecosyste.ms/api/v1/registries/npmjs.org/packages"
+           "?sort=dependent_packages_count&order=desc&per_page=1000&page={}")
 
 
 def write_gz(name, rows):
@@ -45,12 +48,15 @@ def osv_malicious(zip_path, ecosystem):
 
 def main(raw):
     os.makedirs(OUT, exist_ok=True)
+    # Popularity snapshots shipped with depwatch itself (data/), regenerated here from the same sources:
+    # PyPI by downloads; npm by direct dependents (download charts are topped by transitive helpers).
     fetcher = depwatch.Fetcher(os.path.join(raw, "cache"))
-    pypi_top = fetcher.get(depwatch.PYPI_TOP, 365 * depwatch.DAY, lambda d: [r["project"] for r in d["rows"]])
-    npm_top = [n for page in range(1, 11) for n in fetcher.get(depwatch.NPM_TOP.format(page), 365 * depwatch.DAY,
+    pypi_top = fetcher.get(PYPI_TOP, 365 * depwatch.DAY, lambda d: [r["project"] for r in d["rows"]])
+    npm_top = [n for page in range(1, 11) for n in fetcher.get(NPM_TOP.format(page), 365 * depwatch.DAY,
                                                                  lambda d: [p["name"] for p in d])]
-    write_gz("popular_pypi.csv.gz", [[n] for n in pypi_top])  # 15,000 names in rank order
-    write_gz("popular_npm.csv.gz", [[n] for n in npm_top])    # 10,000 names in rank order
+    for eco, names in (("pypi", pypi_top), ("npm", npm_top)):
+        with open(os.path.join(depwatch.DATA, f"popular-{eco}.txt"), "w", encoding="utf-8", newline="\n") as f:
+            f.write("\n".join(names) + "\n")
 
     mal_pypi, mal_npm = osv_malicious(os.path.join(raw, "pypi_all.zip"), "PyPI"), osv_malicious(
         os.path.join(raw, "npm_all.zip"), "npm")
