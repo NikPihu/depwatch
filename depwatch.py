@@ -311,8 +311,9 @@ def check_vulns(deps, fetcher):
             found.append(Finding(d, "high", "malware", f"OSV reports this package as malicious: {malware[0]}",
                                  f"remove it and check every machine that installed it; see {link}"))
         elif ids:
-            found.append(Finding(d, "high", "vulnerable", f"version {d.version} has {len(ids)} known vulnerabilities: "
-                                 f"{', '.join(ids[:3])}{' ...' * (len(ids) > 3)}", f"upgrade; see {link}"))
+            found.append(Finding(d, "high", "vulnerable", f"version {d.version} has {len(ids)} known vulnerabilit"
+                                 f"{'ies' if len(ids) > 1 else 'y'}: {', '.join(ids[:3])}{' ...' * (len(ids) > 3)}",
+                                 f"upgrade; see {link}"))
     return found
 
 
