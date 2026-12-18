@@ -61,3 +61,31 @@ Each entry: what happened, why, and what we changed. Nothing here is written aft
   Result: 291 lines, without packing lines together.
 - **Exit code when offline.** A test with the network down showed depwatch exiting 0 after skipping
   every check, which CI would read as "all clear". Incomplete scans now exit 2.
+
+## 18–19 Dec: measuring instead of guessing
+
+- **Built a benchmark** (`python -m tests.benchmark_test`): one score from 0 to 100 on real data,
+  offline: 509 documented typosquats with their targets (Typomind study), 238,000 names reported as
+  malicious to OSV.dev, 10,000 random real PyPI projects and two "just below the popular list" sets
+  for false alarms, generated Unicode disguises, fuzzed files, speed, and the 300-line gate. Every
+  recorded run is in `tests/data/score_history.csv`. **Baseline: 38.96.**
+- **The benchmark found a crash** before it found anything else: a server cut a 6 MB response short and
+  `http.client.IncompleteRead` (not a `URLError`) went straight through the fallback. Now caught.
+- **What the baseline showed:** only 18% of documented typosquats were flagged, 3% of legitimate
+  packages were flagged (research tools aim for about 0.5%), and 11.7 s per 1,000 names.
+  62% of the documented attacks target packages that are not in any top-15,000 list, mostly old npm
+  attacks on obscure packages, so a popularity list has a hard ceiling there.
+- **SymSpell index (Garbe, 2012): 130x faster.** Every popular name with one character deleted is put in
+  a dictionary; two names one typo apart always share such a key, so a check is a few lookups instead of
+  5,000 comparisons. 11.7 s → 0.02 s per 1,000 names, identical results.
+- **Tried and rejected: SymSpell's own distance** in place of real edit distance. It would have saved
+  12 lines, but it treats a shift (`xab` / `abx`) as one typo, and false alarms rose from 3.0% to 4.6%.
+- **Experiments on rule variants** (scratch harness, tuned on OSV reports before July 2026 only):
+  two typos for long names caused most false alarms (`google-cloud-dns` vs `google-cloud-kms`,
+  `@types/hast` vs `@types/jest`), and so did popular names under 5 letters (`pipx` vs `pipex`).
+  One typo and 5+ letters: alert rate 3.0% → 1.4% for 1.2 points of recall. Bigger popular lists
+  (10,000 PyPI / 6,000 npm) caught 25–28% instead of 17%, but alerted on 2.3–3.1%, so they lost.
+- **Scope confusion.** The one-typo rule lost `babelcli` (2017 typosquat of `@babel/cli`), which our
+  own test caught. `@` and `/` now count as separators. That flagged legitimate migrations
+  (`babel-traverse` → `@babel/traverse`, `koa-router` → `@koa/router`), so the exact `x-y` ↔ `@x/y`
+  pattern is exempt. **Score 51.70.**

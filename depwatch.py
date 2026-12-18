@@ -30,6 +30,10 @@ HOMOGLYPHS = str.maketrans("аеорсхуіјѕԁһӏοαν", "aeopcxyijsdhloav
 # Spelled out in both cases on purpose: with re.IGNORECASE, [a-z] also matches the Kelvin sign (U+212A)
 # and the long s (U+017F), which would let exactly the characters we hunt for pass as normal letters.
 NAME_CHARS = re.compile(r"[A-Za-z0-9._@/-]")
+# Characters dropped when comparing names "without separators": also @ and /, so that an unscoped
+# "babelcli" or "cicada-render" is matched to the scoped "@babel/cli" or "@cicada/render".
+SEPARATORS = re.compile(r"[-_.@/]")
+UNSCOPE = re.compile(r"^@([^/]+)/")
 # Prefixes and suffixes that squatters bolt onto a popular name ("requests-python", "node-lodash").
 AFFIXES = re.compile(r"^(python-|py-|node-)|(-python|-py|-js|-node)$")
 # Folders that hold installed or generated code, not the project's own dependency lists.
@@ -92,12 +96,11 @@ def parse_requirement(text, source):
     return Dep(match.group(1), "PyPI", pin and pin.group(1), source)
 
 
-def parse_requirements(path, seen=None):
-    """Parse a pip requirements file, following -r includes once each (so include cycles end)."""
-    seen = set() if seen is None else seen
-    if os.path.realpath(path) in seen:
+def parse_requirements(path, seen=frozenset()):
+    """Parse a pip requirements file, following -r includes (never into a file already being read,
+    so include cycles end)."""
+    if (real := os.path.realpath(path)) in seen:
         return []
-    seen.add(os.path.realpath(path))
     deps, pending, start = [], "", 0
     for number, raw in enumerate(read(path, lambda b: b.decode("utf-8").splitlines(), "UTF-8 text"), 1):
         start = start if pending else number
@@ -107,7 +110,7 @@ def parse_requirements(path, seen=None):
         line, pending = re.sub(r"(^|\s)#.*", "", pending + raw).strip(), ""
         include = re.match(r"(?:-r|--requirement)[=\s]*(\S+)", line)
         if include:
-            deps += parse_requirements(os.path.join(os.path.dirname(path), include.group(1)), seen)
+            deps += parse_requirements(os.path.join(os.path.dirname(path), include.group(1)), seen | {real})
         elif line and not line.startswith("-"):  # other options (-c, -i, --hash...) name no package
             deps += filter(None, [parse_requirement(line, f"{path}:{start}")])
     return deps
@@ -218,15 +221,15 @@ def deletions(word, depth):
 
 class Popular(dict):
     """Popular names mapped to rank (0 = most popular), plus a typo index in the style of SymSpell
-    (Garbe, 2012): each name with up to two characters deleted, and with separators removed, points back
-    to the name. Two names a typo or two apart always share such a key, so a check costs a few dictionary
-    lookups instead of a comparison with every popular name."""
+    (Garbe, 2012): each name with one character deleted, and with separators removed, points back to the
+    name. Two names one typo apart always share such a key, so a check costs a few dictionary lookups
+    instead of a comparison with every popular name."""
 
     def __init__(self, names, ecosystem):
         super().__init__((normalize(name, ecosystem), rank) for rank, name in enumerate(names))
         self.index = {}
         for name in self:
-            for key in deletions(name, 2 if len(name) >= 9 else 1) | {re.sub(r"[-_.]", "", name)}:
+            for key in deletions(name, 1) | {SEPARATORS.sub("", name)}:
                 self.index.setdefault(key, set()).add(name)
 
 
@@ -257,17 +260,19 @@ def check_lookalike(dep, ranks):
     name = normalize(dep.name, dep.ecosystem)
     if name in ranks:
         return []
-    squashed, stem = re.sub(r"[-_.]", "", name), AFFIXES.sub("", name)
-    keys = deletions(name, 2 if len(name) >= 8 else 1) | {squashed}
+    squashed, stem = SEPARATORS.sub("", name), AFFIXES.sub("", name)
+    keys = deletions(name, 1) | {squashed}
     candidates = {target for key in keys for target in ranks.index.get(key, ())} | ({stem} & ranks.keys())
     for target in sorted(candidates, key=ranks.get):  # most popular first: the likeliest intent
-        rank, limit = ranks[target], 2 if len(target) >= 9 else 1
-        edits = typos(name, target) if len(target) >= 4 else 3  # "six" ~ "sax": short names are too dense
-        if edits <= limit or re.sub(r"[-_.]", "", target) == squashed or stem == target:
-            how = f"{edits} typo{'s' * (edits > 1)} away from" if edits <= limit else "a variant of"
-            return [Finding(dep, "medium", "lookalike", f"\"{dep.name}\" is {how} \"{target}\" (#{rank + 1} most "
-                            f"popular on {dep.ecosystem})", f"if you meant \"{target}\", fix the name; if not, "
-                            f"run with --ignore {dep.name}")]
+        # One typo only, and only for names of 5+ letters: measured on the benchmark, allowing two typos
+        # or shorter names ("pipx" ~ "pipex", "six" ~ "sax") doubled false alarms for ~1% more catches.
+        typo = len(target) >= 5 and typos(name, target) == 1
+        # "x-y" <-> "@x/y" is how projects move into an npm scope (babel-traverse -> @babel/traverse).
+        moved = UNSCOPE.sub(r"\1-", name) == UNSCOPE.sub(r"\1-", target)
+        if typo or SEPARATORS.sub("", target) == squashed and not moved or stem == target:
+            how, rank = "1 typo away from" if typo else "a variant of", ranks[target] + 1
+            return [Finding(dep, "medium", "lookalike", f"\"{dep.name}\" is {how} \"{target}\" (#{rank} most popular "
+                            f"on {dep.ecosystem})", f"if you meant \"{target}\", fix it; if not, use --ignore {dep.name}")]
     return []
 
 
@@ -345,7 +350,8 @@ def scan(root, fetcher, ignore=frozenset()):
         except ManifestError as e:
             problems.append(str(e))
     # dict.fromkeys drops repeats: a file reached both by -r and by the folder walk is read twice.
-    deps = [d for d in dict.fromkeys(deps) if normalize(d.name, "PyPI") not in ignore]  # ignore list uses PyPI rules
+    ignore = {normalize(name, "PyPI") for name in ignore}  # PyPI's rules: case and separators do not matter
+    deps = [d for d in dict.fromkeys(deps) if normalize(d.name, "PyPI") not in ignore]
     ranks = {}
     for ecosystem in sorted({d.ecosystem for d in deps}):
         try:
@@ -399,15 +405,14 @@ def main(argv=None):
                         help="exit with code 1 if any finding is at least this severe (default: medium)")
     parser.add_argument("--offline", action="store_true", help="use only cached data, never the network")
     args = parser.parse_args(argv)
-    fetcher = Fetcher(os.environ.get("DEPWATCH_CACHE", os.path.join(os.path.expanduser("~"), ".cache", "depwatch")),
-                      args.offline)
-    ignore = frozenset(normalize(name, "PyPI") for name in args.ignore)
-    deps, findings, problems, skipped, files = scan(args.path, fetcher, ignore)
+    fetcher = Fetcher(os.environ.get("DEPWATCH_CACHE") or os.path.expanduser("~/.cache/depwatch"), args.offline)
+    deps, findings, problems, skipped, files = scan(args.path, fetcher, args.ignore)
     if not files:
         parser.error(f"no requirements*.txt, pyproject.toml or package.json found in {args.path}")
     print(report(deps, findings, problems, skipped, files, fetcher.stale))
+    worst = max((SEVERITIES.index(f.severity) for f in findings), default=-1)
     # 2 = the scan was incomplete, so CI never mistakes "could not check" for "all clear".
-    return 2 if problems or skipped else int(any(SEVERITIES.index(f.severity) >= SEVERITIES.index(args.fail_on) for f in findings))
+    return 2 if problems or skipped else int(worst >= SEVERITIES.index(args.fail_on))
 
 
 if __name__ == "__main__":

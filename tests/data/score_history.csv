@@ -1,3 +1,4 @@
 time_utc,commit,score,pair_recall,osv_recall,false_alarms,disguises,robustness,speed,alert_rate,lines,note
 2026-12-18 19:39,4aa7335,38.96,0.1807,0.0232,0.3933,0.8906,1.0000,0.0000,0.0303,295,baseline: first measured version
 2026-12-18 19:43,81fc71e,43.96,0.1807,0.0232,0.3933,0.8906,1.0000,1.0000,0.0303,300,"SymSpell deletion index: 130x faster, same detections"
+2026-12-18 19:47,4fd5838,51.70,0.1690,0.0181,0.7200,0.8906,1.0000,1.0000,0.0140,299,"1 typo only, names 5+ letters; scope confusion with migration exemption"
