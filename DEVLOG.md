@@ -156,3 +156,11 @@ Each entry: what happened, why, and what we changed. Nothing here is written aft
   after a wrong, missing, extra or swapped letter. 3 lines instead of 10, checked against the textbook
   table on 200,000 random pairs (zero differences) and in the oracle test. That paid for the fixes
   above: **298 lines**, score unchanged at 57.02.
+- **More squatter affixes** (`.js`, `js`, `-http`, `-dev`), taken from the documented attacks we still
+  missed (`jquery.js`, `mysqljs`, `axios-http`, `pytz3-dev`): pair recall 20.8% → 22.2%, alert rate
+  0.88% → 0.92%, **score 57.02 → 57.26**, zero lines. Rejected: `python3-`, `-cli`, `-api` (more false
+  alarms than catches) and any digit suffix (same recall as above, more alarms).
+- **What the remaining misses are**, for the record: about 20 are one campaign of `js-sha3` variants
+  with far-apart letters (`js-sia3`, `zs-sha3`) that the keyboard rule rejects by design; many target
+  names under 5 letters (`tar`, `web3`, `bs58`, `gulp`), which the length rule skips by design; and
+  semantic swaps (`discord.app`, `libcurl` for `pycurl`) that need word meaning, not spelling.

@@ -28,8 +28,8 @@ UNSCOPE = re.compile(r"^@([^/]+)/")
 # Row and column of each key on a QWERTY keyboard, to tell a slip of the finger from a different word.
 KEYS = {c: (row, col) for row, keys in enumerate(["1234567890", "qwertyuiop", "asdfghjkl", "zxcvbnm"])
         for col, c in enumerate(keys)}
-# Prefixes and suffixes that squatters bolt onto a popular name ("requests-python", "node-lodash").
-AFFIXES = re.compile(r"^(python-|py-|node-)|(-python|-py|-js|-node)$")
+# Prefixes and suffixes that squatters bolt onto a popular name ("requests-python", "jquery.js", "axios-http").
+AFFIXES = re.compile(r"^(python-|py-|node-)|(-python|-py|-js|-node|\.js|js|-http|-dev)$")
 # Folders that hold installed or generated code, not the project's own dependency lists.
 SKIP_DIRS = {".git", "node_modules", ".venv", "venv", "env", "__pycache__", "site-packages", ".tox", "dist", "build"}
 # PEP 508: name, optional [extras], then version specifiers and ;markers. The name class is
