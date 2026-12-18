@@ -16,3 +16,11 @@ Each entry: what happened, why, and what we changed. Nothing here is written aft
 - **Windows default encoding broke JSON reading.** `open()` on Windows uses cp1252, and the npm data
   contains UTF-8 characters, so `json.load` crashed. Every read and write in depwatch passes
   `encoding="utf-8"` explicitly.
+- **Parser decision: loose package-name pattern.** A strict `[A-Za-z0-9._-]+` name pattern would
+  silently drop `rеquests` (Cyrillic е) or a name with a zero-width space, which are exactly the names
+  we want to catch. The pattern instead accepts anything up to a PEP 508 delimiter, and a test confirms
+  hidden characters reach the checks.
+- **npm aliases.** `"lodash": "npm:lodahs@4.17.21"` installs `lodahs` under the name `lodash`, so the
+  readable name in package.json hides the real package. The parser checks the real target instead.
+- **`python -m unittest` found 0 tests** until `tests/__init__.py` existed; discovery only enters
+  packages.

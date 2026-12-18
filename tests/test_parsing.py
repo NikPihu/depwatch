@@ -1,0 +1,141 @@
+"""Tests for reading dependency files. Run all tests with: python -m unittest"""
+import json
+import os
+import tempfile
+import unittest
+
+import depwatch
+
+
+class TempProject(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = self._tmp.name
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def write(self, relpath, text):
+        path = os.path.join(self.root, relpath)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(text)
+        return path
+
+
+class RequirementsTxt(TempProject):
+    def parse(self, text):
+        return depwatch.parse_requirements(self.write("requirements.txt", text))
+
+    def test_names_versions_and_line_numbers(self):
+        deps = self.parse("requests==2.31.0\n\nflask>=2.0\n")
+        self.assertEqual([(d.name, d.version) for d in deps], [("requests", "2.31.0"), ("flask", None)])
+        self.assertTrue(deps[1].source.endswith("requirements.txt:3"))
+
+    def test_extras_markers_and_comments(self):
+        deps = self.parse("# header\nuvicorn[standard]==0.30.1 ; python_version >= '3.8'  # web server\n")
+        self.assertEqual((deps[0].name, deps[0].version), ("uvicorn", "0.30.1"))
+
+    def test_only_exact_pins_count_as_versions(self):
+        deps = self.parse("a~=1.0\nb!=1.0\nc==1.*\nd===2.0\ne>=1,==1.5\n")
+        self.assertEqual([d.version for d in deps], [None, None, None, "2.0", "1.5"])
+
+    def test_options_urls_and_paths_are_skipped(self):
+        deps = self.parse("-i https://example.org/simple\n--hash=sha256:abc\n-e .\n./local_pkg\n"
+                          "https://example.org/x.whl\npkg @ https://example.org/pkg.whl\nreal==1.0\n")
+        self.assertEqual([d.name for d in deps], ["real"])
+
+    def test_line_continuation_keeps_first_line_number(self):
+        deps = self.parse("django==4.2.0 \\\n    --hash=sha256:abc\n")
+        self.assertEqual(deps[0].version, "4.2.0")
+        self.assertTrue(deps[0].source.endswith(":1"))
+
+    def test_includes_are_followed_and_cycles_stop(self):
+        self.write("base.txt", "six\n-r requirements.txt\n")
+        deps = self.parse("-r base.txt\nattrs\n")
+        self.assertEqual(sorted(d.name for d in deps), ["attrs", "six"])
+
+    def test_missing_include_is_a_clear_error(self):
+        with self.assertRaises(depwatch.ManifestError):
+            self.parse("-r does-not-exist.txt\n")
+
+    def test_hidden_characters_survive_parsing(self):
+        deps = self.parse("rеquests==2.0\nreq​uests\n")  # Cyrillic e, zero-width space
+        self.assertEqual([d.name for d in deps], ["rеquests", "req​uests"])
+
+    def test_non_utf8_file_is_a_clear_error(self):
+        path = os.path.join(self.root, "requirements.txt")
+        with open(path, "wb") as f:
+            f.write(b"caf\xe9\n")
+        with self.assertRaises(depwatch.ManifestError):
+            depwatch.parse_requirements(path)
+
+
+class PackageJson(TempProject):
+    def parse(self, data):
+        text = data if isinstance(data, str) else json.dumps(data)
+        return depwatch.parse_package_json(self.write("package.json", text))
+
+    def test_all_sections_and_exact_versions(self):
+        deps = self.parse({"dependencies": {"react": "18.2.0", "lodash": "^4.17.0"},
+                           "devDependencies": {"@types/node": "~20.1.0"}})
+        self.assertEqual([(d.name, d.version) for d in deps],
+                         [("react", "18.2.0"), ("lodash", None), ("@types/node", None)])
+
+    def test_alias_checks_the_real_package(self):
+        deps = self.parse({"dependencies": {"lodash": "npm:lodahs@4.17.21", "s": "npm:@scope/pkg"}})
+        self.assertEqual([(d.name, d.version) for d in deps], [("lodahs", "4.17.21"), ("@scope/pkg", None)])
+
+    def test_non_registry_sources_are_skipped(self):
+        deps = self.parse({"dependencies": {"a": "file:../a", "b": "github:user/b", "c": "user/c",
+                                            "d": "git+https://x/d.git", "e": "workspace:*", "f": "1.0.0"}})
+        self.assertEqual([d.name for d in deps], ["f"])
+
+    def test_broken_json_is_a_clear_error(self):
+        with self.assertRaises(depwatch.ManifestError):
+            self.parse('{"dependencies": {"a": "1.0.0",}}')
+
+    def test_wrong_shapes_are_ignored_not_crashed(self):
+        self.assertEqual(self.parse({"dependencies": ["a", "b"]}), [])
+        self.assertEqual(self.parse("[1, 2, 3]"), [])
+
+
+class Pyproject(TempProject):
+    def test_pep621_optional_groups_and_poetry(self):
+        path = self.write("pyproject.toml", """
+[project]
+dependencies = ["httpx==0.27.0", "rich"]
+[project.optional-dependencies]
+dev = ["pytest>=8"]
+[dependency-groups]
+lint = ["ruff", {include-group = "dev"}]
+[tool.poetry.dependencies]
+python = "^3.11"
+numpy = "^1.26"
+""")
+        deps = depwatch.parse_pyproject(path)
+        self.assertEqual([(d.name, d.version) for d in deps],
+                         [("httpx", "0.27.0"), ("rich", None), ("pytest", None), ("ruff", None), ("numpy", None)])
+
+    def test_broken_toml_is_a_clear_error(self):
+        with self.assertRaises(depwatch.ManifestError):
+            depwatch.parse_pyproject(self.write("pyproject.toml", "[project\n"))
+
+
+class FindManifests(TempProject):
+    def test_walks_project_and_skips_installed_code(self):
+        self.write("requirements-dev.txt", "x\n")
+        self.write("api/pyproject.toml", "")
+        self.write("web/package.json", "{}")
+        self.write("web/node_modules/left-pad/package.json", "{}")
+        self.write(".venv/lib/requirements.txt", "x\n")
+        found = [os.path.relpath(p, self.root).replace(os.sep, "/") for p, _ in depwatch.find_manifests(self.root)]
+        self.assertEqual(found, ["requirements-dev.txt", "api/pyproject.toml", "web/package.json"])
+
+    def test_single_file_argument(self):
+        path = self.write("deps/prod.txt", "x\n")
+        self.assertEqual(list(depwatch.find_manifests(path)), [(path, depwatch.parse_requirements)])
+
+
+if __name__ == "__main__":
+    unittest.main()
