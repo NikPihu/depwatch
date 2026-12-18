@@ -1,33 +1,28 @@
 #!/usr/bin/env python3
 """depwatch: flag risky dependencies in a project, using only the Python standard library.
 
-Reads requirements*.txt, pyproject.toml and package.json files and reports packages that are
-lookalikes of popular ones, contain hidden characters, look abandoned or deprecated, or are
-pinned to versions with known vulnerabilities.
+Reads requirements*.txt, pyproject.toml and package.json files and reports packages that are lookalikes
+of popular ones, hide unusual characters, do not exist, are withdrawn, deprecated or unmaintained, or
+are pinned to versions with known vulnerabilities or malware reports.
 """
-import hashlib
-import json
-import os
-import re
-import time
-import tomllib
-import unicodedata
-import urllib.error
-import urllib.parse
-import urllib.request
+import argparse, hashlib, json, os, re, sys, time, tomllib, unicodedata
+import urllib.error, urllib.parse, urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
+from datetime import datetime, timezone
 
 VERSION = "0.1.0"
-# ecosyste.ms rejects anonymous clients; a descriptive agent with a project URL is what it asks for.
-USER_AGENT = f"depwatch/{VERSION} (+https://github.com/NikPihu/depwatch)"
+# ecosyste.ms rejects anonymous clients and asks for a descriptive agent with a project URL.
+HEADERS = {"User-Agent": f"depwatch/{VERSION} (+https://github.com/NikPihu/depwatch)",
+           "Content-Type": "application/json"}
 PYPI_TOP = "https://hugovk.dev/top-pypi-packages/top-pypi-packages.min.json"
 # npm is ranked by how many packages depend on it directly, not by downloads: download charts are
 # topped by transitive helpers (semver, ms) that nobody types, and missed cross-env, the target of
 # the 2017 "crossenv" typosquat. Direct dependents measure which names people actually type.
 NPM_TOP = ("https://packages.ecosyste.ms/api/v1/registries/npmjs.org/packages"
            "?sort=dependent_packages_count&order=desc&per_page=1000&page={}")
-TOP_SIZE = {"PyPI": 5000, "npm": 2000}  # npm pages are slow (15-30 s each), so fewer are fetched
-DAY = 86400
+OSV_BATCH = "https://api.osv.dev/v1/querybatch"
+DAY, STALE_YEARS, SEVERITIES = 86400, 2, ("low", "medium", "high")
 # Cyrillic and Greek letters drawn identically to Latin ones. Unicode normalisation (NFKC) does not
 # map these to Latin, which is why attackers use them, so they are listed here explicitly.
 HOMOGLYPHS = str.maketrans("аеорсхуіјѕԁһӏοαν", "aeopcxyijsdhloav")
@@ -36,27 +31,32 @@ HOMOGLYPHS = str.maketrans("аеорсхуіјѕԁһӏοαν", "aeopcxyijsdhloav
 NAME_CHARS = re.compile(r"[A-Za-z0-9._@/-]")
 # Prefixes and suffixes that squatters bolt onto a popular name ("requests-python", "node-lodash").
 AFFIXES = re.compile(r"^(python-|py-|node-)|(-python|-py|-js|-node)$")
-
 # Folders that hold installed or generated code, not the project's own dependency lists.
-SKIP_DIRS = {".git", "node_modules", ".venv", "venv", "env", "__pycache__", "site-packages", ".tox",
-             "dist", "build", ".mypy_cache", ".pytest_cache"}
+SKIP_DIRS = {".git", "node_modules", ".venv", "venv", "env", "__pycache__", "site-packages", ".tox", "dist", "build"}
+# PEP 508: name, optional [extras], then version specifiers and ;markers. The name class is
+# deliberately loose (anything up to a delimiter) so names with hidden Unicode still reach the
+# checks instead of being silently dropped by a strict ASCII pattern.
+REQ_LINE = re.compile(r"^([^\s\[\]<>=!~;@#,()]+)\s*(\[[^\]]*\])?\s*(.*)$")
+PIN = re.compile(r"(?<![<>!~])===?\s*([^\s,;*]+)(?!\S*\*)")  # "==1.2" or "===1.2", but not "==1.*"
+NPM_EXACT = re.compile(r"^=?v?(\d+\.\d+\.\d+(?:[-+][\w.]+)?)$")
+NPM_ALIAS = re.compile(r"^npm:(@?[^@]+)(?:@(.*))?$")
 
 
-@dataclass
+@dataclass(frozen=True)  # hashable, so the same declaration found twice collapses to one
 class Dep:
     name: str
-    ecosystem: str      # "PyPI" or "npm"
+    ecosystem: str       # "PyPI" or "npm"
     version: str | None  # exact pinned version, or None when only a range is given
-    source: str         # where it was declared, e.g. "requirements.txt:4"
+    source: str          # where it was declared, e.g. "requirements.txt:4"
 
 
 @dataclass
 class Finding:
     dep: Dep
-    severity: str  # "high", "medium" or "low"
+    severity: str  # one of SEVERITIES
     check: str     # which check raised it, e.g. "lookalike"
-    message: str
-    fix: str
+    message: str   # what is wrong and why it matters
+    fix: str       # what to do about it
 
 
 class ManifestError(Exception):
@@ -67,20 +67,20 @@ class NetworkError(Exception):
     """Data could not be fetched and no cached copy exists; the affected check is reported as skipped."""
 
 
-# PEP 508: name, optional [extras], then version specifiers and ;markers. The name class is
-# deliberately loose (anything up to a delimiter) so names with hidden Unicode still get through
-# to the checks instead of being silently dropped by a strict ASCII pattern.
-REQ_LINE = re.compile(r"^([^\s\[\]<>=!~;@#,()]+)\s*(\[[^\]]*\])?\s*(.*)$")
-PIN = re.compile(r"(?<![<>!~])===?\s*([^\s,;*]+)(?!\S*\*)")
-NPM_EXACT = re.compile(r"^=?v?(\d+\.\d+\.\d+(?:[-+][\w.]+)?)$")
-NPM_ALIAS = re.compile(r"^npm:(@?[^@]+)(?:@(.*))?$")
+def read(path, loader, kind):
+    """Read and decode a dependency file, turning every way it can fail into one clear ManifestError."""
+    try:
+        with open(path, "rb") as f:
+            return loader(f.read())
+    except (OSError, ValueError) as e:  # decoding, JSON and TOML errors are all ValueErrors
+        raise ManifestError(f"{path}: not readable as {kind} ({e})") from e
 
 
 def parse_requirement(text, source):
-    """Parse one PEP 508 requirement string. Returns None for things not installed from the registry."""
+    """Parse one PEP 508 requirement. Returns None for things not installed from the registry."""
     text = text.strip()
     if not text or "://" in text or text.startswith((".", "/", "\\")):
-        return None  # URLs and local paths: not a registry name, nothing to look up
+        return None  # URLs and local paths: no registry name to look up
     match = REQ_LINE.match(text)
     if not match:
         raise ManifestError(f"{source}: cannot read requirement {text!r}")
@@ -88,24 +88,19 @@ def parse_requirement(text, source):
     if spec.lstrip().startswith("@"):
         return None  # "name @ https://..." direct reference
     pin = PIN.search(spec)
-    return Dep(match.group(1), "PyPI", pin.group(1) if pin else None, source)
+    return Dep(match.group(1), "PyPI", pin and pin.group(1), source)
 
 
 def parse_requirements(path, seen=None):
-    """Parse a pip requirements file, following -r includes (once each, so cycles cannot loop)."""
+    """Parse a pip requirements file, following -r includes once each (so include cycles end)."""
     seen = set() if seen is None else seen
     if os.path.realpath(path) in seen:
         return []
     seen.add(os.path.realpath(path))
-    try:
-        with open(path, encoding="utf-8") as f:
-            lines = f.read().splitlines()
-    except (OSError, UnicodeDecodeError) as e:
-        raise ManifestError(f"{path}: cannot read file ({e.__class__.__name__})") from e
     deps, pending, start = [], "", 0
-    for number, raw in enumerate(lines, 1):
+    for number, raw in enumerate(read(path, lambda b: b.decode("utf-8").splitlines(), "UTF-8 text"), 1):
         start = start if pending else number
-        if raw.rstrip().endswith("\\"):  # backslash continues the requirement on the next line
+        if raw.rstrip().endswith("\\"):  # a trailing backslash continues the requirement on the next line
             pending += raw.rstrip()[:-1] + " "
             continue
         line, pending = re.sub(r"(^|\s)#.*", "", pending + raw).strip(), ""
@@ -113,50 +108,34 @@ def parse_requirements(path, seen=None):
         if include:
             deps += parse_requirements(os.path.join(os.path.dirname(path), include.group(1)), seen)
         elif line and not line.startswith("-"):  # other options (-c, -i, --hash...) name no package
-            dep = parse_requirement(line, f"{path}:{start}")
-            deps += [dep] if dep else []
+            deps += filter(None, [parse_requirement(line, f"{path}:{start}")])
     return deps
 
 
 def parse_pyproject(path):
-    """Dependencies from PEP 621 [project], PEP 735 [dependency-groups] and Poetry tables."""
-    try:
-        with open(path, "rb") as f:
-            data = tomllib.load(f)
-    except (OSError, tomllib.TOMLDecodeError) as e:
-        raise ManifestError(f"{path}: not valid TOML ({e})") from e
+    """PEP 621 [project] with optional groups, PEP 735 [dependency-groups] and Poetry dependencies."""
+    data = read(path, lambda b: tomllib.loads(b.decode("utf-8")), "TOML")
     project = data.get("project", {})
-    reqs = list(project.get("dependencies", []))
-    for group in [*project.get("optional-dependencies", {}).values(), *data.get("dependency-groups", {}).values()]:
-        reqs += group
-    poetry = data.get("tool", {}).get("poetry", {}).get("dependencies", {})
-    reqs += [name for name in poetry if name.lower() != "python"]
-    deps = [parse_requirement(r, path) for r in reqs if isinstance(r, str)]  # skip {include-group = ...}
-    return [d for d in deps if d]
+    reqs = [*project.get("dependencies", []), *sum(project.get("optional-dependencies", {}).values(), []),
+            *sum(data.get("dependency-groups", {}).values(), [])]
+    reqs += [n for n in data.get("tool", {}).get("poetry", {}).get("dependencies", {}) if n.lower() != "python"]
+    return [d for r in reqs if isinstance(r, str) and (d := parse_requirement(r, path))]  # skips {include-group}
 
 
 def parse_package_json(path):
-    """Dependencies from every section of package.json. npm aliases are resolved to the real package."""
-    try:
-        with open(path, encoding="utf-8") as f:
-            data = json.load(f)
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as e:
-        raise ManifestError(f"{path}: not valid JSON ({e})") from e
-    deps = []
+    """Every dependency section of package.json; npm aliases resolve to the package really installed."""
+    data, deps = read(path, json.loads, "JSON"), []
     for section in ("dependencies", "devDependencies", "optionalDependencies", "peerDependencies"):
         table = data.get(section) if isinstance(data, dict) else None
-        if not isinstance(table, dict):
-            continue
-        for name, spec in table.items():
+        for name, spec in table.items() if isinstance(table, dict) else []:
             spec = str(spec).strip()
-            # "x": "npm:y@1.0" installs package y under the name x, so y is what must be checked.
-            alias = NPM_ALIAS.match(spec)
+            alias = NPM_ALIAS.match(spec)  # "x": "npm:y@1.0" installs package y under the name x
             if alias:
                 name, spec = alias.group(1), alias.group(2) or ""
-            elif re.match(r"^(file:|link:|workspace:|git|github:|https?:)", spec) or "/" in spec:
-                continue  # not from the npm registry
+            elif re.match(r"(file|link|workspace|git|github|https?):|git\+", spec) or "/" in spec:
+                continue  # installed from a path, a git host or a URL, not from the registry
             exact = NPM_EXACT.match(spec)
-            deps.append(Dep(name, "npm", exact.group(1) if exact else None, f"{path} ({section})"))
+            deps.append(Dep(name, "npm", exact and exact.group(1), f"{path} ({section})"))
     return deps
 
 
@@ -164,42 +143,38 @@ PARSERS = {"package.json": parse_package_json, "pyproject.toml": parse_pyproject
 
 
 def find_manifests(root):
-    """Yield (path, parser) for every dependency file under root, skipping installed-code folders."""
+    """(path, parser) for each dependency file under root, skipping folders of installed code."""
     if os.path.isfile(root):
-        name = os.path.basename(root)
-        yield root, PARSERS.get(name, parse_requirements)
-        return
+        return [(root, PARSERS.get(os.path.basename(root), parse_requirements))]
+    found = []
     for folder, dirs, files in os.walk(root):
         dirs[:] = sorted(d for d in dirs if d not in SKIP_DIRS)
-        for name in sorted(files):
-            if name in PARSERS:
-                yield os.path.join(folder, name), PARSERS[name]
-            elif re.fullmatch(r"requirements.*\.(txt|in)", name):
-                yield os.path.join(folder, name), parse_requirements
+        found += [(os.path.normpath(os.path.join(folder, n)), PARSERS.get(n, parse_requirements))
+                  for n in sorted(files) if n in PARSERS or re.fullmatch(r"requirements.*\.(txt|in)", n)]
+    return found
 
 
 class Fetcher:
-    """JSON over HTTP with an on-disk cache. When the network fails, an expired copy is used and
-    `stale` is set so the report can say so, instead of silently claiming everything is fine."""
+    """JSON over HTTP with an on-disk cache. When the network fails an expired copy is used and `stale`
+    is set, so the report says so instead of silently claiming that everything is fine."""
 
     def __init__(self, cache_dir, offline=False):
         self.cache_dir, self.offline, self.stale = cache_dir, offline, False
 
     def get(self, url, max_age, shape=lambda data: data, body=None):
-        """Return shape(response) for url; only the shaped result is cached, which keeps the cache small."""
+        """Return shape(response); only the shaped result is cached, which keeps the cache small."""
         key = hashlib.sha256(f"{url} {json.dumps(body)}".encode()).hexdigest()[:32]
         path = os.path.join(self.cache_dir, key + ".json")
         fresh = os.path.exists(path) and time.time() - os.path.getmtime(path) < max_age
         if not fresh and not self.offline:
             try:
-                data = self.download(url, body)
-                result = None if data is None else shape(data)
+                result = None if (data := self.download(url, body)) is None else shape(data)
                 os.makedirs(self.cache_dir, exist_ok=True)
                 with open(path, "w", encoding="utf-8") as f:
                     json.dump(result, f)
                 return result
             except (urllib.error.URLError, OSError, ValueError, KeyError, TypeError):
-                pass  # network down, server error or unexpected format: fall back to the cache below
+                pass  # network down, server error or an unexpected format: fall back to the cache
         if not os.path.exists(path):
             raise NetworkError(url)
         self.stale = self.stale or not fresh
@@ -208,15 +183,13 @@ class Fetcher:
 
     @staticmethod
     def download(url, body=None):
-        data = None if body is None else json.dumps(body).encode()
-        request = urllib.request.Request(url, data, {"User-Agent": USER_AGENT, "Content-Type": "application/json"})
+        request = urllib.request.Request(url, body and json.dumps(body).encode(), HEADERS)
         try:
             with urllib.request.urlopen(request, timeout=60) as response:
-                return json.loads(response.read().decode("utf-8"))
+                return json.load(response)
         except urllib.error.HTTPError as e:
-            if e.code == 404:
-                return None  # "no such package" is a real answer, cached like any other
-            raise
+            if e.code != 404:  # 404 means "no such package": a real answer, returned as None and cached
+                raise
 
 
 def normalize(name, ecosystem):
@@ -225,20 +198,17 @@ def normalize(name, ecosystem):
 
 
 def popular(fetcher, ecosystem):
-    """Popular package names mapped to rank (0 = most popular), in rank order."""
+    """Popular names mapped to rank (0 = most popular), in rank order: 5,000 for PyPI, 2,000 for npm."""
     if ecosystem == "PyPI":
-        names = fetcher.get(PYPI_TOP, 7 * DAY, lambda data: [row["project"] for row in data["rows"]])
-    else:
-        names = [name for page in range(1, TOP_SIZE["npm"] // 1000 + 1)
+        names = fetcher.get(PYPI_TOP, 7 * DAY, lambda data: [row["project"] for row in data["rows"][:5000]])
+    else:  # npm pages take 15-30 s each, so only two are fetched, then cached for a week
+        names = [name for page in (1, 2)
                  for name in fetcher.get(NPM_TOP.format(page), 7 * DAY, lambda data: [p["name"] for p in data])]
-    ranks = {}
-    for rank, name in enumerate(names[:TOP_SIZE[ecosystem]]):
-        ranks.setdefault(normalize(name, ecosystem), rank)
-    return ranks
+    return {normalize(name, ecosystem): rank for rank, name in enumerate(names)}
 
 
 def edit_distance(a, b, limit):
-    """Damerau-Levenshtein distance: typos, missing letters and swapped neighbours each count as one.
+    """Damerau-Levenshtein distance: a wrong, missing, extra or swapped letter each count as one.
     Gives up early and returns limit + 1 once the answer is known to exceed limit."""
     if abs(len(a) - len(b)) > limit:
         return limit + 1
@@ -257,20 +227,18 @@ def edit_distance(a, b, limit):
 
 
 def check_hidden(dep):
-    """Flag names with characters registries would never show you plainly: other scripts, invisibles."""
-    odd = [c for c in dep.name if not NAME_CHARS.fullmatch(c)]
-    if not odd:
-        return []
-    listed = ", ".join(f"U+{ord(c):04X} {unicodedata.name(c, 'UNNAMED')}" for c in dict.fromkeys(odd))
+    """Flag names with characters a registry name never needs: other scripts, invisible characters."""
+    odd = dict.fromkeys(c for c in dep.name if not NAME_CHARS.fullmatch(c))
+    listed = ", ".join(f"U+{ord(c):04X} {unicodedata.name(c, 'UNNAMED')}" for c in odd)
     shown = "".join(c for c in unicodedata.normalize("NFKC", dep.name).translate(HOMOGLYPHS) if NAME_CHARS.match(c))
     return [Finding(dep, "high", "hidden-characters", f"name contains {listed}; it reads as \"{shown}\"",
-                    f"retype the name by hand as \"{shown}\" and confirm that is the package you meant")]
+                    f"retype the name by hand as \"{shown}\" and confirm that is the package you meant")] if odd else []
 
 
 def check_lookalike(dep, ranks):
-    """Flag names a typo or a separator away from a much more popular package (typosquatting)."""
+    """Flag names a typo, a separator or an affix away from a more popular package (typosquatting)."""
     name = normalize(dep.name, dep.ecosystem)
-    if name in ranks or not ranks:
+    if name in ranks:
         return []
     squashed, stem = re.sub(r"[-_.]", "", name), AFFIXES.sub("", name)
     for target, rank in ranks.items():  # most popular first, so the first match is the likeliest intent
@@ -278,7 +246,151 @@ def check_lookalike(dep, ranks):
         typos = edit_distance(name, target, limit) if len(target) >= 4 else limit + 1  # "six" ~ "sax"...
         if typos <= limit or re.sub(r"[-_.]", "", target) == squashed or stem == target:
             how = f"{typos} typo{'s' * (typos > 1)} away from" if typos <= limit else "a variant of"
-            return [Finding(dep, "medium", "lookalike",
-                            f"\"{dep.name}\" is {how} \"{target}\" (#{rank + 1} most popular on {dep.ecosystem})",
-                            f"if you meant \"{target}\", fix the name; if not, add \"{dep.name}\" to .depwatch-ignore")]
+            return [Finding(dep, "medium", "lookalike", f"\"{dep.name}\" is {how} \"{target}\" (#{rank + 1} most "
+                            f"popular on {dep.ecosystem})", f"if you meant \"{target}\", fix the name; if not, "
+                            f"run with --ignore {dep.name}")]
     return []
+
+
+def pypi_facts(data):
+    """Reduce PyPI's JSON API answer to what check_health needs."""
+    releases, classifiers = data["releases"], data["info"].get("classifiers") or []
+    return {"versions": list(releases),
+            "last": max((f["upload_time_iso_8601"] for files in releases.values() for f in files), default=None),
+            "withdrawn": {v: files[0]["yanked_reason"] or "yanked" for v, files in releases.items()
+                          if files and all(f["yanked"] for f in files)},
+            "deprecated": "Development Status :: 7 - Inactive" in classifiers and "marked as inactive"}
+
+
+def npm_facts(data):
+    """Reduce an npm registry document to the same shape. Unpublished packages have no versions."""
+    versions, latest = data.get("versions", {}), data.get("dist-tags", {}).get("latest")
+    return {"versions": list(versions),
+            "last": max((t for v, t in data.get("time", {}).items() if v in versions), default=None),
+            "withdrawn": {v: meta["deprecated"] for v, meta in versions.items() if meta.get("deprecated")},
+            "deprecated": versions.get(latest, {}).get("deprecated")}
+
+
+def registry_facts(name, ecosystem, fetcher):
+    """Versions, withdrawn versions and last release of one package; None if it does not exist.
+    PyPI quarantines suspected malware so that it cannot be installed, which shows up here as missing."""
+    if ecosystem == "npm":
+        return fetcher.get(f"https://registry.npmjs.org/{urllib.parse.quote(name, safe='@')}", DAY, npm_facts)
+    return fetcher.get(f"https://pypi.org/pypi/{urllib.parse.quote(normalize(name, ecosystem))}/json", DAY, pypi_facts)
+
+
+def check_health(dep, facts, now):
+    """Flag packages that do not exist, were withdrawn or deprecated, or have stopped releasing."""
+    if not facts or not facts["versions"]:
+        return [Finding(dep, "high", "missing", f"not published on {dep.ecosystem}: anyone can register this name "
+                        "and the next install runs their code", "fix the name; if it is internal, reserve it publicly")]
+    found, withdrawn = [], facts["withdrawn"].get(dep.version)
+    if withdrawn:
+        found.append(Finding(dep, "high" if dep.ecosystem == "PyPI" else "medium", "withdrawn",
+                             f"version {dep.version} was withdrawn: {withdrawn}", "move to a version still supported"))
+    elif facts["deprecated"]:
+        found.append(Finding(dep, "medium", "deprecated", f"deprecated: {facts['deprecated']}", "use its replacement"))
+    last = facts["last"] and datetime.fromisoformat(facts["last"].replace("Z", "+00:00"))
+    if last and (years := (now - last).days // 365) >= STALE_YEARS:
+        found.append(Finding(dep, "low", "unmaintained", f"no release for {years} years (last {last:%Y-%m-%d})",
+                             "check it is still maintained; abandoned packages get taken over (event-stream, 2018)"))
+    return found
+
+
+def check_vulns(deps, fetcher):
+    """Ask OSV.dev about every dependency pinned to an exact version, in one batch request.
+    OSV accepts up to 1,000 queries per batch; a bigger project gets this check reported as skipped."""
+    pinned, found = [d for d in deps if d.version], []
+    body = {"queries": [{"package": {"name": normalize(d.name, d.ecosystem), "ecosystem": d.ecosystem},
+                         "version": d.version} for d in pinned]}
+    results = fetcher.get(OSV_BATCH, DAY, lambda r: [[v["id"] for v in x.get("vulns", [])] for x in r["results"]], body)
+    for d, ids in zip(pinned, results):
+        malware = [i for i in ids if i.startswith("MAL-")]  # OSV's prefix for malicious-package reports
+        link = f"https://osv.dev/vulnerability/{(malware or ids or [''])[0]}"
+        if malware:
+            found.append(Finding(d, "high", "malware", f"OSV reports this package as malicious: {malware[0]}",
+                                 f"remove it and check every machine that installed it; see {link}"))
+        elif ids:
+            found.append(Finding(d, "high", "vulnerable", f"version {d.version} has {len(ids)} known vulnerabilities: "
+                                 f"{', '.join(ids[:3])}{' ...' * (len(ids) > 3)}", f"upgrade; see {link}"))
+    return found
+
+
+def scan(root, fetcher, ignore=frozenset()):
+    """Run every check on every dependency file under root."""
+    deps, problems, skipped, findings, files = [], [], set(), [], find_manifests(root)
+    for path, parser in files:
+        try:
+            deps += parser(path)
+        except ManifestError as e:
+            problems.append(str(e))
+    # dict.fromkeys drops repeats: a file reached both by -r and by the folder walk is read twice.
+    deps = [d for d in dict.fromkeys(deps) if normalize(d.name, "PyPI") not in ignore]  # ignore list uses PyPI rules
+    ranks = {}
+    for ecosystem in sorted({d.ecosystem for d in deps}):
+        try:
+            ranks[ecosystem] = popular(fetcher, ecosystem)
+        except NetworkError:
+            skipped.add(f"lookalike check for {ecosystem} (popularity list unavailable)")
+    hidden = {d: check_hidden(d) for d in deps}  # a disguised name is reported once, not again as missing
+    findings += [f for d in deps for f in hidden[d] or check_lookalike(d, ranks.get(d.ecosystem, {}))]
+    clean, now = [d for d in deps if not hidden[d]], datetime.now(timezone.utc)
+
+    def health(dep):
+        try:
+            return check_health(dep, registry_facts(dep.name, dep.ecosystem, fetcher), now)
+        except NetworkError:
+            skipped.add(f"health check for some {dep.ecosystem} packages (registry unreachable)")
+            return []
+    with ThreadPoolExecutor(max_workers=8) as pool:  # one registry call per package dominates run time
+        findings += [f for found in pool.map(health, clean) for f in found]
+    try:
+        findings += check_vulns(clean, fetcher)
+    except NetworkError:
+        skipped.add("vulnerability check (OSV.dev unreachable)")
+    findings.sort(key=lambda f: (-SEVERITIES.index(f.severity), f.dep.source, f.dep.name))
+    return deps, findings, problems, sorted(skipped), files
+
+
+def report(deps, findings, problems, skipped, files, stale):
+    """Plain-text report, most severe first; every finding says what is wrong and what to do."""
+    packages, count = len({(d.name, d.ecosystem) for d in deps}), len(findings)
+    lines = [f"depwatch {VERSION}: {packages} packages in {len(files)} files, {count} finding{'s' * (count != 1)}", ""]
+    for f in findings:
+        # Escape non-ASCII so a disguised name shows where the odd character sits (rеquests).
+        name = f.dep.name.encode("ascii", "backslashreplace").decode() + (f"=={f.dep.version}" if f.dep.version else "")
+        lines += [f"{f.severity.upper():<7} {name} ({f.dep.ecosystem})  {f.dep.source}",
+                  f"        {f.check}: {f.message}", f"        fix: {f.fix}", ""]
+    unpinned = sum(1 for d in deps if not d.version)
+    notes = [f"could not read {p}" for p in problems] + [f"not checked: {s}" for s in skipped]
+    notes += ["some results come from an expired cache because the network was unavailable"] * stale
+    notes += [f"{unpinned} packages have no exact version, so they were not checked for known vulnerabilities "
+              "(pin versions, e.g. with pip freeze, to include them)"] * bool(unpinned)
+    return "\n".join(lines + [f"note: {n}" for n in notes])
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(prog="depwatch", description=__doc__.splitlines()[0])
+    parser.add_argument("path", nargs="?", default=".", help="project folder or one dependency file (default: .)")
+    parser.add_argument("--ignore", action="append", default=[], metavar="NAME",
+                        help="trust this package and skip all checks for it (repeatable)")
+    parser.add_argument("--fail-on", choices=SEVERITIES, default="medium",
+                        help="exit with code 1 if any finding is at least this severe (default: medium)")
+    parser.add_argument("--offline", action="store_true", help="use only cached data, never the network")
+    args = parser.parse_args(argv)
+    if not os.path.exists(args.path):
+        parser.error(f"{args.path} does not exist")
+    fetcher = Fetcher(os.environ.get("DEPWATCH_CACHE", os.path.join(os.path.expanduser("~"), ".cache", "depwatch")),
+                      args.offline)
+    ignore = frozenset(normalize(name, "PyPI") for name in args.ignore)
+    deps, findings, problems, skipped, files = scan(args.path, fetcher, ignore)
+    if not files:
+        parser.error(f"no requirements*.txt, pyproject.toml or package.json found in {args.path}")
+    print(report(deps, findings, problems, skipped, files, fetcher.stale))
+    # 2 = the scan was incomplete, so CI never mistakes "could not check" for "all clear".
+    return 2 if problems or skipped else int(any(SEVERITIES.index(f.severity) >= SEVERITIES.index(args.fail_on) for f in findings))
+
+
+if __name__ == "__main__":
+    sys.stdout.reconfigure(errors="backslashreplace")  # Windows consoles (cp1252) must not crash on names
+    sys.exit(main())

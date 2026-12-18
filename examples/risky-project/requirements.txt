@@ -1,0 +1,9 @@
+# A deliberately risky requirements file for trying depwatch. Do NOT install it.
+requests==2.31.0
+reqeusts==1.0.0          # typo of requests
+djnago                   # typo of django
+rеquests==2.31.0         # Cyrillic "е": looks identical to requests
+jinja2==2.4.1            # old version with known vulnerabilities
+python-dateutil==2.9.0
+nose==1.3.7              # no release for years
+-r requirements-dev.txt

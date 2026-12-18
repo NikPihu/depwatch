@@ -38,3 +38,26 @@ Each entry: what happened, why, and what we changed. Nothing here is written aft
   real (deprecated) package. Lookalikes are reported as *medium*, never high on their own, and names
   can be listed in `.depwatch-ignore`. Names under 4 characters are skipped for typo distance: `six`,
   `sax`, `ms`, `mx` are all real and one letter apart.
+- **Duplicate findings.** `requirements-dev.txt` was read twice, once through `-r` from
+  `requirements.txt` and once by the folder walk, so every finding in it appeared twice. `Dep` is now a
+  frozen (hashable) dataclass and repeats are dropped with `dict.fromkeys`.
+- **The tool crashed on the attack it exists to show.** On a Windows console (cp1252), printing the
+  Cyrillic `rеquests` raised `UnicodeEncodeError`. Names are now printed with non-ASCII escaped
+  (`r\u0435quests`), which also shows exactly where the fake letter sits, and stdout never crashes on
+  characters in registry messages.
+- **A real malware hit in our own example.** The example `lodahs` (typo of lodash) came back from OSV
+  with `MAL-2025-25502`, a malicious-package report. `MAL-` entries are now reported as *malware*
+  instead of being mixed into "vulnerabilities".
+- **First full version was 381 lines, 81 over the Sprint limit.** Measured with the official
+  `sprint_count.py`. Cuts, in order of what we were willing to lose:
+  - shared one `read()` helper for all three file parsers (errors handled once);
+  - dropped the PyPI project-status (PEP 792) lookup: it cost one extra request per package, and
+    quarantined projects already show up as "not published";
+  - dropped "pinned version does not exist": the install fails loudly anyway, and depwatch is about
+    *silent* risks;
+  - one OSV batch request instead of a batching loop (OSV takes 1,000 queries; bigger projects get
+    the check reported as skipped, never silently passed);
+  - `.depwatch-ignore` file replaced by `--ignore NAME`, and JSON output dropped (exit codes cover CI).
+  Result: 291 lines, without packing lines together.
+- **Exit code when offline.** A test with the network down showed depwatch exiting 0 after skipping
+  every check, which CI would read as "all clear". Incomplete scans now exit 2.
