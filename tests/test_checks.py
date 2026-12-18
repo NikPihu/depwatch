@@ -1,4 +1,5 @@
 """Tests for the name checks and the cached fetcher. No test touches the network."""
+import http.client
 import os
 import tempfile
 import unittest
@@ -114,6 +115,13 @@ class FetcherCache(unittest.TestCase):
         with mock.patch.object(depwatch.Fetcher, "download", side_effect=urllib.error.URLError("down")):
             self.assertEqual(self.fetcher.get("u", -1), [1])  # max_age -1: cache is always expired
         self.assertTrue(self.fetcher.stale)
+
+    def test_cut_off_response_is_a_network_failure(self):
+        # Found while building the benchmark: a server closed a 6 MB response early and the
+        # resulting http.client.IncompleteRead (not a URLError) crashed the whole run.
+        with mock.patch.object(depwatch.Fetcher, "download", side_effect=http.client.IncompleteRead(b"")):
+            with self.assertRaises(depwatch.NetworkError):
+                self.fetcher.get("u", 60)
 
     def test_network_failure_without_cache_raises(self):
         with mock.patch.object(depwatch.Fetcher, "download", side_effect=TimeoutError()):

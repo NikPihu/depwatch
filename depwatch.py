@@ -5,7 +5,7 @@ Reads requirements*.txt, pyproject.toml and package.json files and reports packa
 of popular ones, hide unusual characters, do not exist, are withdrawn, deprecated or unmaintained, or
 are pinned to versions with known vulnerabilities or malware reports.
 """
-import argparse, hashlib, json, os, re, sys, time, tomllib, unicodedata
+import argparse, hashlib, http.client, json, os, re, sys, time, tomllib, unicodedata
 import urllib.error, urllib.parse, urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
@@ -23,6 +23,7 @@ NPM_TOP = ("https://packages.ecosyste.ms/api/v1/registries/npmjs.org/packages"
            "?sort=dependent_packages_count&order=desc&per_page=1000&page={}")
 OSV_BATCH = "https://api.osv.dev/v1/querybatch"
 DAY, STALE_YEARS, SEVERITIES = 86400, 2, ("low", "medium", "high")
+TOP = {"PyPI": 5000, "npm": 2000}  # how many popular names each lookalike check compares against
 # Cyrillic and Greek letters drawn identically to Latin ones. Unicode normalisation (NFKC) does not
 # map these to Latin, which is why attackers use them, so they are listed here explicitly.
 HOMOGLYPHS = str.maketrans("аеорсхуіјѕԁһӏοαν", "aeopcxyijsdhloav")
@@ -173,8 +174,8 @@ class Fetcher:
                 with open(path, "w", encoding="utf-8") as f:
                     json.dump(result, f)
                 return result
-            except (urllib.error.URLError, OSError, ValueError, KeyError, TypeError):
-                pass  # network down, server error or an unexpected format: fall back to the cache
+            except (urllib.error.URLError, http.client.HTTPException, OSError, ValueError, KeyError, TypeError):
+                pass  # network down, cut-off response, server error or unexpected format: use the cache
         if not os.path.exists(path):
             raise NetworkError(url)
         self.stale = self.stale or not fresh
@@ -198,12 +199,17 @@ def normalize(name, ecosystem):
 
 
 def popular(fetcher, ecosystem):
-    """Popular names mapped to rank (0 = most popular), in rank order: 5,000 for PyPI, 2,000 for npm."""
+    """The TOP[ecosystem] most popular names, ranked. npm pages take 15-30 s each, hence the weekly cache."""
     if ecosystem == "PyPI":
-        names = fetcher.get(PYPI_TOP, 7 * DAY, lambda data: [row["project"] for row in data["rows"][:5000]])
-    else:  # npm pages take 15-30 s each, so only two are fetched, then cached for a week
-        names = [name for page in (1, 2)
+        names = fetcher.get(PYPI_TOP, 7 * DAY, lambda data: [row["project"] for row in data["rows"]])
+    else:
+        names = [name for page in range(1, TOP["npm"] // 1000 + 1)
                  for name in fetcher.get(NPM_TOP.format(page), 7 * DAY, lambda data: [p["name"] for p in data])]
+    return ranked(names[:TOP[ecosystem]], ecosystem)
+
+
+def ranked(names, ecosystem):
+    """Names mapped to their rank (0 = most popular), kept in rank order."""
     return {normalize(name, ecosystem): rank for rank, name in enumerate(names)}
 
 

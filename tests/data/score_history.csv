@@ -1,0 +1,2 @@
+time_utc,commit,score,pair_recall,osv_recall,false_alarms,disguises,robustness,speed,alert_rate,lines,note
+2026-12-18 19:39,4aa7335,38.96,0.1807,0.0232,0.3933,0.8906,1.0000,0.0000,0.0303,295,baseline: first measured version
