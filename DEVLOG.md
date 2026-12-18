@@ -118,3 +118,11 @@ Each entry: what happened, why, and what we changed. Nothing here is written aft
 - **Measured but not yet added: keyboard adjacency.** Counting a wrong letter as a typo only when it
   is a neighbouring QWERTY key (or a vowel for a vowel) cut the alert rate by another ~30% in the
   scratch harness, but needs about 6 lines; we have 3. Next: free lines, then add it.
+- **Freed 4 lines without packing:** `deletions()` only ever deletes one character now (2 lines
+  instead of 4), `download()` became a plain function instead of a static method, and one redundant
+  `.strip()` moved to the only caller that needed it.
+- **Keyboard adjacency.** A single wrong letter now counts as a typo only if it is a neighbouring
+  QWERTY key or a vowel for a vowel (swaps, missing and extra letters always count). Unrelated real
+  names often differ by one far-apart letter (`pyamg` / `pyaml` is fine, but `requemts` is more likely
+  another word than a slip). Alert rate 1.13% → **0.88%**, recall 15.9% → 15.5%: **score 54.31 →
+  55.42**. 299 lines by the official counter.

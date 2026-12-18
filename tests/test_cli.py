@@ -60,7 +60,7 @@ class Cli(unittest.TestCase):
 
     def run_cli(self, *args, download=fake_download):
         out = io.StringIO()
-        with mock.patch.object(depwatch.Fetcher, "download", side_effect=download), contextlib.redirect_stdout(out):
+        with mock.patch.object(depwatch, "download", side_effect=download), contextlib.redirect_stdout(out):
             code = depwatch.main([self.root, *args])
         return code, out.getvalue()
 

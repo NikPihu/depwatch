@@ -34,8 +34,7 @@ class Typos(unittest.TestCase):
         self.assertEqual(depwatch.typos("xab", "abx"), 2)  # a shift is two edits, not a swap
 
     def test_deletions(self):
-        self.assertEqual(depwatch.deletions("abc", 1), {"abc", "bc", "ac", "ab"})
-        self.assertIn("a", depwatch.deletions("abc", 2))
+        self.assertEqual(depwatch.deletions("abc"), {"abc", "bc", "ac", "ab"})
 
 
 class Lookalike(unittest.TestCase):
@@ -62,6 +61,16 @@ class Lookalike(unittest.TestCase):
 
     def test_most_popular_target_wins(self):
         self.assertIn('"requests"', lookalike("requestz"))
+
+    def test_keyboard_neighbours_and_vowels_count_far_letters_do_not(self):
+        self.assertTrue(depwatch.near("s", "d") and depwatch.near("e", "r") and depwatch.near("o", "u"))
+        self.assertFalse(depwatch.near("q", "m") or depwatch.near("a", "p"))
+        self.assertIn('"requests"', lookalike("requeats"))  # s -> a: neighbouring keys
+        self.assertIsNone(lookalike("requemts"))           # s -> m: far apart, a different word more likely
+        self.assertIn('"django"', lookalike("djnago"))      # swaps are always slips
+
+    def test_first_letter_must_match(self):
+        self.assertIsNone(lookalike("wequests"))
 
     def test_no_popular_list_means_no_guess(self):
         self.assertEqual(depwatch.check_lookalike(dep("reqeusts"), depwatch.Popular([], "PyPI")), [])
@@ -101,43 +110,43 @@ class FetcherCache(unittest.TestCase):
         self._tmp.cleanup()
 
     def test_result_is_shaped_cached_and_reused(self):
-        with mock.patch.object(depwatch.Fetcher, "download", return_value={"rows": [1, 2]}) as download:
+        with mock.patch.object(depwatch, "download", return_value={"rows": [1, 2]}) as download:
             self.assertEqual(self.fetcher.get("u", 60, lambda d: d["rows"]), [1, 2])
             self.assertEqual(self.fetcher.get("u", 60, lambda d: d["rows"]), [1, 2])
         self.assertEqual(download.call_count, 1)
         self.assertFalse(self.fetcher.stale)
 
     def test_missing_package_is_an_answer(self):
-        with mock.patch.object(depwatch.Fetcher, "download", return_value=None):
+        with mock.patch.object(depwatch, "download", return_value=None):
             self.assertIsNone(self.fetcher.get("u", 60))
 
     def test_network_failure_uses_expired_copy_and_says_so(self):
-        with mock.patch.object(depwatch.Fetcher, "download", return_value=[1]):
+        with mock.patch.object(depwatch, "download", return_value=[1]):
             self.fetcher.get("u", 60)
-        with mock.patch.object(depwatch.Fetcher, "download", side_effect=urllib.error.URLError("down")):
+        with mock.patch.object(depwatch, "download", side_effect=urllib.error.URLError("down")):
             self.assertEqual(self.fetcher.get("u", -1), [1])  # max_age -1: cache is always expired
         self.assertTrue(self.fetcher.stale)
 
     def test_cut_off_response_is_a_network_failure(self):
         # Found while building the benchmark: a server closed a 6 MB response early and the
         # resulting http.client.IncompleteRead (not a URLError) crashed the whole run.
-        with mock.patch.object(depwatch.Fetcher, "download", side_effect=http.client.IncompleteRead(b"")):
+        with mock.patch.object(depwatch, "download", side_effect=http.client.IncompleteRead(b"")):
             with self.assertRaises(depwatch.NetworkError):
                 self.fetcher.get("u", 60)
 
     def test_network_failure_without_cache_raises(self):
-        with mock.patch.object(depwatch.Fetcher, "download", side_effect=TimeoutError()):
+        with mock.patch.object(depwatch, "download", side_effect=TimeoutError()):
             with self.assertRaises(depwatch.NetworkError):
                 self.fetcher.get("u", 60)
 
     def test_unexpected_response_shape_is_treated_as_a_failure(self):
-        with mock.patch.object(depwatch.Fetcher, "download", return_value={"changed": True}):
+        with mock.patch.object(depwatch, "download", return_value={"changed": True}):
             with self.assertRaises(depwatch.NetworkError):
                 self.fetcher.get("u", 60, lambda d: d["rows"])
 
     def test_offline_mode_never_downloads(self):
         offline = depwatch.Fetcher(self._tmp.name, offline=True)
-        with mock.patch.object(depwatch.Fetcher, "download") as download:
+        with mock.patch.object(depwatch, "download") as download:
             with self.assertRaises(depwatch.NetworkError):
                 offline.get("u", 60)
         download.assert_not_called()

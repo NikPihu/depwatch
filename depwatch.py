@@ -25,6 +25,9 @@ NAME_CHARS = re.compile(r"[A-Za-z0-9._@/-]")
 # "babelcli" or "cicada-render" is matched to the scoped "@babel/cli" or "@cicada/render".
 SEPARATORS = re.compile(r"[-_.@/]")
 UNSCOPE = re.compile(r"^@([^/]+)/")
+# Row and column of each key on a QWERTY keyboard, to tell a slip of the finger from a different word.
+KEYS = {c: (row, col) for row, keys in enumerate(["1234567890", "qwertyuiop", "asdfghjkl", "zxcvbnm"])
+        for col, c in enumerate(keys)}
 # Prefixes and suffixes that squatters bolt onto a popular name ("requests-python", "node-lodash").
 AFFIXES = re.compile(r"^(python-|py-|node-)|(-python|-py|-js|-node)$")
 # Folders that hold installed or generated code, not the project's own dependency lists.
@@ -74,7 +77,6 @@ def read(path, loader, kind):
 
 def parse_requirement(text, source):
     """Parse one PEP 508 requirement. Returns None for things not installed from the registry."""
-    text = text.strip()
     if not text or "://" in text or text.startswith((".", "/", "\\")):
         return None  # URLs and local paths: no registry name to look up
     match = REQ_LINE.match(text)
@@ -116,7 +118,8 @@ def parse_pyproject(path):
     reqs = [*project.get("dependencies", []), *sum(project.get("optional-dependencies", {}).values(), []),
             *sum(data.get("dependency-groups", {}).values(), [])]
     reqs += [n for n in data.get("tool", {}).get("poetry", {}).get("dependencies", {}) if n.lower() != "python"]
-    return [d for r in reqs if isinstance(r, str) and (d := parse_requirement(r, path))]  # skips {include-group}
+    # isinstance skips PEP 735 {include-group = ...} tables, which name no package
+    return [d for r in reqs if isinstance(r, str) and (d := parse_requirement(r.strip(), path))]
 
 
 def parse_package_json(path):
@@ -165,7 +168,7 @@ class Fetcher:
         fresh = os.path.exists(path) and time.time() - os.path.getmtime(path) < max_age
         if not fresh and not self.offline:
             try:
-                result = None if (data := self.download(url, body)) is None else shape(data)
+                result = None if (data := download(url, body)) is None else shape(data)
                 os.makedirs(self.cache_dir, exist_ok=True)
                 with open(path, "w", encoding="utf-8") as f:
                     json.dump(result, f)
@@ -178,15 +181,16 @@ class Fetcher:
         with open(path, encoding="utf-8") as f:
             return json.load(f)
 
-    @staticmethod
-    def download(url, body=None):
-        request = urllib.request.Request(url, body and json.dumps(body).encode(), HEADERS)
-        try:
-            with urllib.request.urlopen(request, timeout=60) as response:
-                return json.load(response)
-        except urllib.error.HTTPError as e:
-            if e.code != 404:  # 404 means "no such package": a real answer, returned as None and cached
-                raise
+
+def download(url, body=None):
+    """One HTTPS request for JSON; a 404 ("no such package") is an answer, returned as None and cached."""
+    request = urllib.request.Request(url, body and json.dumps(body).encode(), HEADERS)
+    try:
+        with urllib.request.urlopen(request, timeout=60) as response:
+            return json.load(response)
+    except urllib.error.HTTPError as e:
+        if e.code != 404:
+            raise
 
 
 def normalize(name, ecosystem):
@@ -201,12 +205,9 @@ def popular(ecosystem):
         return Popular(f.read().split()[:TOP[ecosystem]], ecosystem)
 
 
-def deletions(word, depth):
-    """word plus every string made from it by deleting up to `depth` characters."""
-    found = {word}
-    for _ in range(depth):
-        found |= {w[:i] + w[i + 1:] for w in found for i in range(len(w))}
-    return found
+def deletions(word):
+    """word plus every string made from it by deleting one character."""
+    return {word} | {word[:i] + word[i + 1:] for i in range(len(word))}
 
 
 class Popular(dict):
@@ -219,7 +220,7 @@ class Popular(dict):
         super().__init__((normalize(name, ecosystem), rank) for rank, name in enumerate(names))
         self.index = {}
         for name in self:
-            for key in deletions(name, 1) | {SEPARATORS.sub("", name)}:
+            for key in deletions(name) | {SEPARATORS.sub("", name)}:
                 self.index.setdefault(key, set()).add(name)
 
 
@@ -251,6 +252,12 @@ def lookalikes(path=os.path.join(DATA, "confusables.txt")):
 LOOKALIKES = lookalikes()
 
 
+def near(a, b):
+    """True for neighbouring keys or two vowels: the letter swaps people actually make by accident."""
+    (r1, c1), (r2, c2) = KEYS.get(a, (9, 9)), KEYS.get(b, (-9, -9))
+    return a in "aeiou" and b in "aeiou" or abs(r1 - r2) <= 1 and abs(c1 - c2) <= 1
+
+
 def check_hidden(dep):
     """Flag names with characters a registry name never needs: other scripts, invisible characters."""
     odd = dict.fromkeys(c for c in dep.name if not NAME_CHARS.fullmatch(c))
@@ -270,13 +277,15 @@ def check_lookalike(dep, ranks):
     if name in ranks:
         return []
     squashed, stem = SEPARATORS.sub("", name), AFFIXES.sub("", name)
-    keys = deletions(name, 1) | {squashed}
+    keys = deletions(name) | {squashed}
     candidates = {target for key in keys for target in ranks.index.get(key, ())} | ({stem} & ranks.keys())
     for target in sorted(candidates, key=ranks.get):  # most popular first: the likeliest intent
         # One typo only, for names of 5+ letters, never in the first letter: measured on the benchmark,
         # two typos or shorter names ("pipx" ~ "pipex") doubled false alarms for ~1% more catches, and
         # people rarely mistype a first letter while unrelated real names often differ there (yaql ~ yarl).
-        typo = len(target) >= 5 and name[0] == target[0] and typos(name, target) == 1
+        wrong = [(a, b) for a, b in zip(name, target) if a != b] if len(name) == len(target) else []
+        slip = len(wrong) != 1 or near(*wrong[0])  # one wrong letter must be a neighbouring key (or vowel)
+        typo = len(target) >= 5 and name[0] == target[0] and slip and typos(name, target) == 1
         # "x-y" <-> "@x/y" is how projects move into an npm scope (babel-traverse -> @babel/traverse).
         moved = UNSCOPE.sub(r"\1-", name) == UNSCOPE.sub(r"\1-", target)
         if typo or SEPARATORS.sub("", target) == squashed and not moved or stem == target:
