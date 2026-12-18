@@ -115,6 +115,13 @@ class Cli(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertIn("note: could not read", out)
 
+    def test_deeply_nested_json_is_reported_not_crashed(self):  # red-team pass
+        self.write("package.json", "[" * 100000 + "]" * 100000)
+        self.write("requirements.txt", "requests\n")
+        code, out = self.run_cli()
+        self.assertEqual(code, 2)
+        self.assertIn("nested too deeply to read", out)
+
     def test_network_down_says_what_was_not_checked(self):
         self.write("requirements.txt", "jinja2==2.4.1\n")
         code, out = self.run_cli(download=urllib.error.URLError("offline"))

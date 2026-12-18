@@ -73,12 +73,12 @@ class OracleAgreement(unittest.TestCase):
         for seed in (4, 5, 6):
             self.check("npm", seed)
 
-    def test_distance_matches_reference(self):
+    def test_one_typo_matches_reference(self):
         rng = random.Random(9)
-        for _ in range(3000):
+        for _ in range(20000):
             a = "".join(rng.choices("abcde", k=rng.randint(0, 7)))
             b = "".join(rng.choices("abcde", k=rng.randint(0, 7)))
-            self.assertEqual(depwatch.typos(a, b), reference_distance(a, b), (a, b))
+            self.assertEqual(depwatch.one_typo(a, b), a != b and reference_distance(a, b) == 1, (a, b))
 
 
 if __name__ == "__main__":

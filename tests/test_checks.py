@@ -25,13 +25,12 @@ def lookalike(name, ecosystem="PyPI"):
 class Typos(unittest.TestCase):
     def test_typo_kinds_each_count_as_one(self):
         for typo in ["reqeusts", "requets", "requestss", "requesta"]:  # swap, missing, extra, wrong
-            self.assertEqual(depwatch.typos(typo, "requests"), 1, typo)
+            self.assertTrue(depwatch.one_typo(typo, "requests"), typo)
 
-    def test_two_typos_and_more(self):
-        self.assertEqual(depwatch.typos("reqeustz", "requests"), 2)
-        self.assertEqual(depwatch.typos("abcdef", "uvwxyz"), 6)
-        self.assertEqual(depwatch.typos("a", "abcdef"), 5)
-        self.assertEqual(depwatch.typos("xab", "abx"), 2)  # a shift is two edits, not a swap
+    def test_two_typos_and_more_are_not_one(self):
+        for a, b in [("reqeustz", "requests"), ("abcdef", "uvwxyz"), ("a", "abcdef"), ("xab", "abx"),
+                     ("requests", "requests"), ("", "")]:
+            self.assertFalse(depwatch.one_typo(a, b), (a, b))  # a shift (xab/abx) is two edits, not a swap
 
     def test_deletions(self):
         self.assertEqual(depwatch.deletions("abc"), {"abc", "bc", "ac", "ab"})
@@ -143,6 +142,19 @@ class FetcherCache(unittest.TestCase):
         with mock.patch.object(depwatch, "download", return_value={"changed": True}):
             with self.assertRaises(depwatch.NetworkError):
                 self.fetcher.get("u", 60, lambda d: d["rows"])
+
+    def test_corrupted_cache_is_treated_as_missing(self):  # red-team pass
+        with mock.patch.object(depwatch, "download", return_value=[1]):
+            self.fetcher.get("u", 60)
+        for name in os.listdir(self._tmp.name):
+            with open(os.path.join(self._tmp.name, name), "w") as f:
+                f.write("{not json")
+        with mock.patch.object(depwatch, "download", side_effect=TimeoutError()):
+            with self.assertRaises(depwatch.NetworkError):
+                self.fetcher.get("u", -1)
+
+    def test_huge_name_is_not_indexed(self):  # red-team pass: a 10 MB name made the check quadratic
+        self.assertEqual(depwatch.check_lookalike(dep("r" + "e" * 1_000_000), PYPI), [])
 
     def test_offline_mode_never_downloads(self):
         offline = depwatch.Fetcher(self._tmp.name, offline=True)

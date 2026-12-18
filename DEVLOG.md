@@ -140,3 +140,19 @@ Each entry: what happened, why, and what we changed. Nothing here is written aft
   time (index without the separator-free key; deletions skipping the last letter; swaps not counted):
   each one failed the test. The default run uses 400 names per seed to keep `python -m unittest`
   around 20 s; `DEPWATCH_FULL_FUZZ=1` runs the full 1,500.
+- **Red-team pass** (`tests/redteam_test.py`): 18 hostile inputs against the real CLI. **5 broke it:**
+  1. a `-r` include chain 1,500 files deep crashed (`RecursionError`); after a first fix it *hung*
+     instead, because the folder walk re-read every chain from the start. Chains deeper than 50 are
+     now refused with a clear message;
+  2. a UTF-8 byte-order mark (Windows Notepad writes one) made `requests` look like a hidden-character
+     attack, and made a valid `pyproject.toml` unreadable. Files are now decoded as `utf-8-sig`;
+  3. JSON nested 100,000 deep crashed the JSON parser. Now reported as unreadable (exit 2);
+  4. a 10 MB package name hung the run: the typo index makes one copy per deleted letter, which is
+     quadratic. Names over 214 characters (npm's own limit) skip the index;
+  5. a corrupted cache file would have crashed every later run. It now counts as "no data".
+  Each one is now a permanent unit test. All 18 attacks pass.
+- **Edit distance replaced by a linear "exactly one typo?" check.** depwatch only ever asks whether the
+  distance is 1, so the full table was unnecessary: skip the shared start, then the rest must match
+  after a wrong, missing, extra or swapped letter. 3 lines instead of 10, checked against the textbook
+  table on 200,000 random pairs (zero differences) and in the oracle test. That paid for the fixes
+  above: **298 lines**, score unchanged at 57.02.

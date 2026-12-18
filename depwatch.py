@@ -94,8 +94,10 @@ def parse_requirements(path, seen=frozenset()):
     so include cycles end)."""
     if (real := os.path.realpath(path)) in seen:
         return []
+    if len(seen) > 50:  # found by the red-team pass: 1,500 chained files hung the folder walk
+        raise ManifestError(f"{path}: -r includes nested more than 50 deep")
     deps, pending, start = [], "", 0
-    for number, raw in enumerate(read(path, lambda b: b.decode("utf-8").splitlines(), "UTF-8 text"), 1):
+    for number, raw in enumerate(read(path, lambda b: b.decode("utf-8-sig").splitlines(), "UTF-8 text"), 1):
         start = start if pending else number
         if raw.rstrip().endswith("\\"):  # a trailing backslash continues the requirement on the next line
             pending += raw.rstrip()[:-1] + " "
@@ -113,7 +115,7 @@ def parse_requirements(path, seen=frozenset()):
 
 def parse_pyproject(path):
     """PEP 621 [project] with optional groups, PEP 735 [dependency-groups] and Poetry dependencies."""
-    data = read(path, lambda b: tomllib.loads(b.decode("utf-8")), "TOML")
+    data = read(path, lambda b: tomllib.loads(b.decode("utf-8-sig")), "TOML")
     project = data.get("project", {})
     reqs = [*project.get("dependencies", []), *sum(project.get("optional-dependencies", {}).values(), []),
             *sum(data.get("dependency-groups", {}).values(), [])]
@@ -175,11 +177,13 @@ class Fetcher:
                 return result
             except (urllib.error.URLError, http.client.HTTPException, OSError, ValueError, KeyError, TypeError):
                 pass  # network down, cut-off response, server error or unexpected format: use the cache
-        if not os.path.exists(path):
-            raise NetworkError(url)
+        try:
+            with open(path, encoding="utf-8") as f:
+                result = json.load(f)
+        except (OSError, ValueError):  # no cached copy, or a corrupted one: the same as no data
+            raise NetworkError(url) from None
         self.stale = self.stale or not fresh
-        with open(path, encoding="utf-8") as f:
-            return json.load(f)
+        return result
 
 
 def download(url, body=None):
@@ -224,17 +228,12 @@ class Popular(dict):
                 self.index.setdefault(key, set()).add(name)
 
 
-def typos(a, b):
-    """Damerau-Levenshtein distance (optimal string alignment): each wrong, missing, extra or swapped
-    letter counts as one. No early exit is needed, since the index only hands over a few candidates."""
-    before, prev = None, list(range(len(b) + 1))
-    for i, ca in enumerate(a, 1):
-        row = [i]
-        for j, cb in enumerate(b, 1):
-            swap = before[j - 2] + 1 if i > 1 and j > 1 and ca == b[j - 2] and a[i - 2] == cb else len(a) + len(b)
-            row.append(min(prev[j] + 1, row[j - 1] + 1, prev[j - 1] + (ca != cb), swap))
-        before, prev = prev, row
-    return prev[-1]
+def one_typo(a, b):
+    """True if b is a with exactly one wrong, missing, extra or swapped letter (edit distance 1 with swaps).
+    Linear: skip the shared start, then the rest must match after one of those four edits."""
+    i = next((k for k, (x, y) in enumerate(zip(a, b)) if x != y), min(len(a), len(b)))
+    return a != b and (a[i + 1:] in (b[i + 1:], b[i:]) or a[i:] == b[i + 1:] or a[i:i + 2] == b[i + 1::-1][:2] and
+                       len(a) == len(b) and a[i + 2:] == b[i + 2:])
 
 
 def lookalikes(path=os.path.join(DATA, "confusables.txt")):
@@ -274,7 +273,7 @@ def check_hidden(dep):
 def check_lookalike(dep, ranks):
     """Flag names a typo, a separator or an affix away from a more popular package (typosquatting)."""
     name = normalize(dep.name, dep.ecosystem)
-    if name in ranks:
+    if name in ranks or len(name) > 214:  # npm's own limit; longer names would make the index quadratic
         return []
     squashed, stem = SEPARATORS.sub("", name), AFFIXES.sub("", name)
     keys = deletions(name) | {squashed}
@@ -285,7 +284,7 @@ def check_lookalike(dep, ranks):
         # people rarely mistype a first letter while unrelated real names often differ there (yaql ~ yarl).
         wrong = [(a, b) for a, b in zip(name, target) if a != b] if len(name) == len(target) else []
         slip = len(wrong) != 1 or near(*wrong[0])  # one wrong letter must be a neighbouring key (or vowel)
-        typo = len(target) >= 5 and name[0] == target[0] and slip and typos(name, target) == 1
+        typo = len(target) >= 5 and name[0] == target[0] and slip and one_typo(name, target)
         # "x-y" <-> "@x/y" is how projects move into an npm scope (babel-traverse -> @babel/traverse).
         moved = UNSCOPE.sub(r"\1-", name) == UNSCOPE.sub(r"\1-", target)
         if typo or SEPARATORS.sub("", target) == squashed and not moved or stem == target:
@@ -369,8 +368,8 @@ def scan(root, fetcher, ignore=frozenset()):
     for path, parser in files:
         try:
             deps += parser(path)
-        except ManifestError as e:
-            problems.append(str(e))
+        except (ManifestError, RecursionError) as e:  # RecursionError: -r chains or JSON nested 1,000+ deep
+            problems.append(str(e) if isinstance(e, ManifestError) else f"{path}: nested too deeply to read")
     # dict.fromkeys drops repeats: a file reached both by -r and by the folder walk is read twice.
     ignore = {normalize(name, "PyPI") for name in ignore}  # PyPI's rules: case and separators do not matter
     deps = [d for d in dict.fromkeys(deps) if normalize(d.name, "PyPI") not in ignore]

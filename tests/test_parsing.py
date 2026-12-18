@@ -63,6 +63,20 @@ class RequirementsTxt(TempProject):
         deps = self.parse("rеquests==2.0\nreq​uests\n")  # Cyrillic e, zero-width space
         self.assertEqual([d.name for d in deps], ["rеquests", "req​uests"])
 
+    # Red-team pass, 18 Dec: each of these broke depwatch before it was fixed.
+    def test_byte_order_mark_is_not_a_hidden_character(self):
+        path = os.path.join(self.root, "requirements.txt")
+        with open(path, "wb") as f:
+            f.write(b"\xef\xbb\xbfrequests\n")  # Windows Notepad saves files like this
+        self.assertEqual([d.name for d in depwatch.parse_requirements(path)], ["requests"])
+
+    def test_include_chain_deeper_than_50_is_refused(self):
+        for i in range(60):
+            self.write(f"r{i}.txt", f"-r r{i + 1}.txt\n")
+        self.write("r60.txt", "requests\n")
+        with self.assertRaises(depwatch.ManifestError):
+            depwatch.parse_requirements(os.path.join(self.root, "r0.txt"))
+
     def test_non_utf8_file_is_a_clear_error(self):
         path = os.path.join(self.root, "requirements.txt")
         with open(path, "wb") as f:
@@ -116,6 +130,12 @@ numpy = "^1.26"
         deps = depwatch.parse_pyproject(path)
         self.assertEqual([(d.name, d.version) for d in deps],
                          [("httpx", "0.27.0"), ("rich", None), ("pytest", None), ("ruff", None), ("numpy", None)])
+
+    def test_byte_order_mark_is_accepted(self):
+        path = os.path.join(self.root, "pyproject.toml")
+        with open(path, "wb") as f:
+            f.write(b'\xef\xbb\xbf[project]\ndependencies = ["httpx"]\n')
+        self.assertEqual([d.name for d in depwatch.parse_pyproject(path)], ["httpx"])
 
     def test_broken_toml_is_a_clear_error(self):
         with self.assertRaises(depwatch.ManifestError):
