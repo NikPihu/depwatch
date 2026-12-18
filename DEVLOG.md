@@ -111,3 +111,10 @@ Each entry: what happened, why, and what we changed. Nothing here is written aft
   a fake `torchtriton` from PyPI in December 2022. depwatch now reports the option itself (high), with
   the fix (one `--index-url` that proxies PyPI, or `--require-hashes`). The offline benchmark cannot
   measure this (score unchanged, 53.28); two CLI tests cover it. 297 lines.
+- **First letter must match.** Typing studies find first-letter mistakes are rare, while unrelated
+  real names often differ exactly there (`yaql` / `yarl`, `kel-python` / `cel-python`). Requiring the
+  same first letter cut the alert rate from 1.40% to 1.13% for one point of pair recall: **score
+  53.28 → 54.31**, zero extra lines.
+- **Measured but not yet added: keyboard adjacency.** Counting a wrong letter as a typo only when it
+  is a neighbouring QWERTY key (or a vowel for a vowel) cut the alert rate by another ~30% in the
+  scratch harness, but needs about 6 lines; we have 3. Next: free lines, then add it.

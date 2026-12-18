@@ -273,9 +273,10 @@ def check_lookalike(dep, ranks):
     keys = deletions(name, 1) | {squashed}
     candidates = {target for key in keys for target in ranks.index.get(key, ())} | ({stem} & ranks.keys())
     for target in sorted(candidates, key=ranks.get):  # most popular first: the likeliest intent
-        # One typo only, and only for names of 5+ letters: measured on the benchmark, allowing two typos
-        # or shorter names ("pipx" ~ "pipex", "six" ~ "sax") doubled false alarms for ~1% more catches.
-        typo = len(target) >= 5 and typos(name, target) == 1
+        # One typo only, for names of 5+ letters, never in the first letter: measured on the benchmark,
+        # two typos or shorter names ("pipx" ~ "pipex") doubled false alarms for ~1% more catches, and
+        # people rarely mistype a first letter while unrelated real names often differ there (yaql ~ yarl).
+        typo = len(target) >= 5 and name[0] == target[0] and typos(name, target) == 1
         # "x-y" <-> "@x/y" is how projects move into an npm scope (babel-traverse -> @babel/traverse).
         moved = UNSCOPE.sub(r"\1-", name) == UNSCOPE.sub(r"\1-", target)
         if typo or SEPARATORS.sub("", target) == squashed and not moved or stem == target:
