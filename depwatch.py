@@ -205,29 +205,40 @@ def popular(fetcher, ecosystem):
     else:
         names = [name for page in range(1, TOP["npm"] // 1000 + 1)
                  for name in fetcher.get(NPM_TOP.format(page), 7 * DAY, lambda data: [p["name"] for p in data])]
-    return ranked(names[:TOP[ecosystem]], ecosystem)
+    return Popular(names[:TOP[ecosystem]], ecosystem)
 
 
-def ranked(names, ecosystem):
-    """Names mapped to their rank (0 = most popular), kept in rank order."""
-    return {normalize(name, ecosystem): rank for rank, name in enumerate(names)}
+def deletions(word, depth):
+    """word plus every string made from it by deleting up to `depth` characters."""
+    found = {word}
+    for _ in range(depth):
+        found |= {w[:i] + w[i + 1:] for w in found for i in range(len(w))}
+    return found
 
 
-def edit_distance(a, b, limit):
-    """Damerau-Levenshtein distance: a wrong, missing, extra or swapped letter each count as one.
-    Gives up early and returns limit + 1 once the answer is known to exceed limit."""
-    if abs(len(a) - len(b)) > limit:
-        return limit + 1
+class Popular(dict):
+    """Popular names mapped to rank (0 = most popular), plus a typo index in the style of SymSpell
+    (Garbe, 2012): each name with up to two characters deleted, and with separators removed, points back
+    to the name. Two names a typo or two apart always share such a key, so a check costs a few dictionary
+    lookups instead of a comparison with every popular name."""
+
+    def __init__(self, names, ecosystem):
+        super().__init__((normalize(name, ecosystem), rank) for rank, name in enumerate(names))
+        self.index = {}
+        for name in self:
+            for key in deletions(name, 2 if len(name) >= 9 else 1) | {re.sub(r"[-_.]", "", name)}:
+                self.index.setdefault(key, set()).add(name)
+
+
+def typos(a, b):
+    """Damerau-Levenshtein distance (optimal string alignment): each wrong, missing, extra or swapped
+    letter counts as one. No early exit is needed, since the index only hands over a few candidates."""
     before, prev = None, list(range(len(b) + 1))
     for i, ca in enumerate(a, 1):
         row = [i]
         for j, cb in enumerate(b, 1):
-            cost = min(prev[j] + 1, row[j - 1] + 1, prev[j - 1] + (ca != cb))
-            if i > 1 and j > 1 and ca == b[j - 2] and a[i - 2] == cb:
-                cost = min(cost, before[j - 2] + 1)
-            row.append(cost)
-        if min(row) > limit:
-            return limit + 1
+            swap = before[j - 2] + 1 if i > 1 and j > 1 and ca == b[j - 2] and a[i - 2] == cb else len(a) + len(b)
+            row.append(min(prev[j] + 1, row[j - 1] + 1, prev[j - 1] + (ca != cb), swap))
         before, prev = prev, row
     return prev[-1]
 
@@ -247,11 +258,13 @@ def check_lookalike(dep, ranks):
     if name in ranks:
         return []
     squashed, stem = re.sub(r"[-_.]", "", name), AFFIXES.sub("", name)
-    for target, rank in ranks.items():  # most popular first, so the first match is the likeliest intent
-        limit = 2 if len(target) >= 9 else 1
-        typos = edit_distance(name, target, limit) if len(target) >= 4 else limit + 1  # "six" ~ "sax"...
-        if typos <= limit or re.sub(r"[-_.]", "", target) == squashed or stem == target:
-            how = f"{typos} typo{'s' * (typos > 1)} away from" if typos <= limit else "a variant of"
+    keys = deletions(name, 2 if len(name) >= 8 else 1) | {squashed}
+    candidates = {target for key in keys for target in ranks.index.get(key, ())} | ({stem} & ranks.keys())
+    for target in sorted(candidates, key=ranks.get):  # most popular first: the likeliest intent
+        rank, limit = ranks[target], 2 if len(target) >= 9 else 1
+        edits = typos(name, target) if len(target) >= 4 else 3  # "six" ~ "sax": short names are too dense
+        if edits <= limit or re.sub(r"[-_.]", "", target) == squashed or stem == target:
+            how = f"{edits} typo{'s' * (edits > 1)} away from" if edits <= limit else "a variant of"
             return [Finding(dep, "medium", "lookalike", f"\"{dep.name}\" is {how} \"{target}\" (#{rank + 1} most "
                             f"popular on {dep.ecosystem})", f"if you meant \"{target}\", fix the name; if not, "
                             f"run with --ignore {dep.name}")]
@@ -338,9 +351,10 @@ def scan(root, fetcher, ignore=frozenset()):
         try:
             ranks[ecosystem] = popular(fetcher, ecosystem)
         except NetworkError:
+            ranks[ecosystem] = Popular([], ecosystem)
             skipped.add(f"lookalike check for {ecosystem} (popularity list unavailable)")
     hidden = {d: check_hidden(d) for d in deps}  # a disguised name is reported once, not again as missing
-    findings += [f for d in deps for f in hidden[d] or check_lookalike(d, ranks.get(d.ecosystem, {}))]
+    findings += [f for d in deps for f in hidden[d] or check_lookalike(d, ranks[d.ecosystem])]
     clean, now = [d for d in deps if not hidden[d]], datetime.now(timezone.utc)
 
     def health(dep):
@@ -385,8 +399,6 @@ def main(argv=None):
                         help="exit with code 1 if any finding is at least this severe (default: medium)")
     parser.add_argument("--offline", action="store_true", help="use only cached data, never the network")
     args = parser.parse_args(argv)
-    if not os.path.exists(args.path):
-        parser.error(f"{args.path} does not exist")
     fetcher = Fetcher(os.environ.get("DEPWATCH_CACHE", os.path.join(os.path.expanduser("~"), ".cache", "depwatch")),
                       args.offline)
     ignore = frozenset(normalize(name, "PyPI") for name in args.ignore)

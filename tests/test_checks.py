@@ -8,9 +8,9 @@ from unittest import mock
 
 import depwatch
 
-PYPI = {name: rank for rank, name in enumerate(["requests", "urllib3", "python-dateutil", "django", "six",
-                                                 "beautifulsoup4", "djangorestframework"])}
-NPM = {name: rank for rank, name in enumerate(["react", "lodash", "cross-env", "@babel/cli", "ms"])}
+PYPI = depwatch.Popular(["requests", "urllib3", "python-dateutil", "django", "six", "beautifulsoup4",
+                         "djangorestframework"], "PyPI")
+NPM = depwatch.Popular(["react", "lodash", "cross-env", "@babel/cli", "ms"], "npm")
 
 
 def dep(name, ecosystem="PyPI"):
@@ -22,18 +22,20 @@ def lookalike(name, ecosystem="PyPI"):
     return found[0].message if found else None
 
 
-class EditDistance(unittest.TestCase):
+class Typos(unittest.TestCase):
     def test_typo_kinds_each_count_as_one(self):
         for typo in ["reqeusts", "requets", "requestss", "requesta"]:  # swap, missing, extra, wrong
-            self.assertEqual(depwatch.edit_distance(typo, "requests", 2), 1, typo)
+            self.assertEqual(depwatch.typos(typo, "requests"), 1, typo)
 
-    def test_gives_up_above_limit(self):
-        self.assertEqual(depwatch.edit_distance("abcdef", "uvwxyz", 1), 2)
-        self.assertEqual(depwatch.edit_distance("a", "abcdef", 2), 3)
+    def test_two_typos_and_more(self):
+        self.assertEqual(depwatch.typos("reqeustz", "requests"), 2)
+        self.assertEqual(depwatch.typos("abcdef", "uvwxyz"), 6)
+        self.assertEqual(depwatch.typos("a", "abcdef"), 5)
+        self.assertEqual(depwatch.typos("xab", "abx"), 2)  # a shift is two edits, not a swap
 
-    def test_identical_and_empty(self):
-        self.assertEqual(depwatch.edit_distance("same", "same", 1), 0)
-        self.assertEqual(depwatch.edit_distance("", "ab", 2), 2)
+    def test_deletions(self):
+        self.assertEqual(depwatch.deletions("abc", 1), {"abc", "bc", "ac", "ab"})
+        self.assertIn("a", depwatch.deletions("abc", 2))
 
 
 class Lookalike(unittest.TestCase):
@@ -62,7 +64,7 @@ class Lookalike(unittest.TestCase):
         self.assertIn('"requests"', lookalike("requestz"))
 
     def test_no_popular_list_means_no_guess(self):
-        self.assertEqual(depwatch.check_lookalike(dep("reqeusts"), {}), [])
+        self.assertEqual(depwatch.check_lookalike(dep("reqeusts"), depwatch.Popular([], "PyPI")), [])
 
 
 class HiddenCharacters(unittest.TestCase):

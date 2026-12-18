@@ -151,7 +151,7 @@ def speed(ranks, names):
 
 def run():
     popular = {"PyPI": [r[0] for r in load("popular_pypi.csv.gz")], "npm": [r[0] for r in load("popular_npm.csv.gz")]}
-    ranks = {eco: depwatch.ranked(names[:depwatch.TOP[eco]], eco) for eco, names in popular.items()}
+    ranks = {eco: depwatch.Popular(names[:depwatch.TOP[eco]], eco) for eco, names in popular.items()}
     m = {}
     pairs = load("typosquat_pairs.csv.gz")
     m["pair_recall"] = sum(bool(flagged(n, eco, ranks)) for n, _, eco in pairs) / len(pairs)
