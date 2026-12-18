@@ -24,3 +24,17 @@ Each entry: what happened, why, and what we changed. Nothing here is written aft
   readable name in package.json hides the real package. The parser checks the real target instead.
 - **`python -m unittest` found 0 tests** until `tests/__init__.py` existed; discovery only enters
   packages.
+- **Popular npm by downloads missed the most famous typosquat.** First version ranked npm packages by
+  download count. `crossenv` (the 2017 typosquat of `cross-env`) was *not* flagged, because `cross-env`
+  was not in the top 2,000: download charts are topped by transitive helpers like `semver`, `ms` and
+  `debug` that nobody types by hand. Switched to ranking by *direct dependents* (how many packages list
+  it in their own package.json). `cross-env` moved to #47 and `crossenv`, `babelcli`, `lodahs`,
+  `mongose` are now caught.
+- **`re.IGNORECASE` lets the Kelvin sign through.** The "is this a normal name character" pattern first
+  used `[a-z]` with `re.IGNORECASE`. In Python's Unicode mode that also matches `K` (U+212A KELVIN SIGN)
+  and `ſ` (U+017F LONG S), so a name like `Keras` written with the Kelvin sign would pass as clean.
+  The pattern now spells out `A-Za-z`, and a test pins it: re-introducing the flag makes it fail.
+- **False positives seen on real names:** `tensorflow-gpu` is one letter from `tensorflow-cpu`; it is a
+  real (deprecated) package. Lookalikes are reported as *medium*, never high on their own, and names
+  can be listed in `.depwatch-ignore`. Names under 4 characters are skipped for typo distance: `six`,
+  `sax`, `ms`, `mx` are all real and one letter apart.

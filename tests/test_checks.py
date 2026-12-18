@@ -1,0 +1,138 @@
+"""Tests for the name checks and the cached fetcher. No test touches the network."""
+import os
+import tempfile
+import unittest
+import urllib.error
+from unittest import mock
+
+import depwatch
+
+PYPI = {name: rank for rank, name in enumerate(["requests", "urllib3", "python-dateutil", "django", "six",
+                                                 "beautifulsoup4", "djangorestframework"])}
+NPM = {name: rank for rank, name in enumerate(["react", "lodash", "cross-env", "@babel/cli", "ms"])}
+
+
+def dep(name, ecosystem="PyPI"):
+    return depwatch.Dep(name, ecosystem, None, "test")
+
+
+def lookalike(name, ecosystem="PyPI"):
+    found = depwatch.check_lookalike(dep(name, ecosystem), PYPI if ecosystem == "PyPI" else NPM)
+    return found[0].message if found else None
+
+
+class EditDistance(unittest.TestCase):
+    def test_typo_kinds_each_count_as_one(self):
+        for typo in ["reqeusts", "requets", "requestss", "requesta"]:  # swap, missing, extra, wrong
+            self.assertEqual(depwatch.edit_distance(typo, "requests", 2), 1, typo)
+
+    def test_gives_up_above_limit(self):
+        self.assertEqual(depwatch.edit_distance("abcdef", "uvwxyz", 1), 2)
+        self.assertEqual(depwatch.edit_distance("a", "abcdef", 2), 3)
+
+    def test_identical_and_empty(self):
+        self.assertEqual(depwatch.edit_distance("same", "same", 1), 0)
+        self.assertEqual(depwatch.edit_distance("", "ab", 2), 2)
+
+
+class Lookalike(unittest.TestCase):
+    def test_real_typosquats_are_caught(self):
+        self.assertIn('1 typo away from "requests"', lookalike("reqeusts"))
+        self.assertIn('"django"', lookalike("djnago"))
+        self.assertIn('"beautifulsoup4"', lookalike("beautifulsoup"))
+        self.assertIn('"cross-env"', lookalike("crossenv", "npm"))     # npm, 2017
+        self.assertIn('"@babel/cli"', lookalike("babelcli", "npm"))    # npm, 2017
+
+    def test_separator_and_affix_variants(self):
+        self.assertIn("a variant of", lookalike("python-requests"))
+        self.assertIn("a variant of", lookalike("requests-py"))
+        self.assertIn('"djangorestframework"', lookalike("django-rest-framework"))
+
+    def test_popular_names_and_case_variants_pass(self):
+        for name in ["requests", "Requests", "python_dateutil", "Django"]:
+            self.assertIsNone(lookalike(name), name)
+
+    def test_unrelated_and_very_short_names_pass(self):
+        self.assertIsNone(lookalike("my-internal-lib"))
+        self.assertIsNone(lookalike("sax"))      # one letter from "six", but 3-letter names are too dense
+        self.assertIsNone(lookalike("mx", "npm"))
+
+    def test_most_popular_target_wins(self):
+        self.assertIn('"requests"', lookalike("requestz"))
+
+    def test_no_popular_list_means_no_guess(self):
+        self.assertEqual(depwatch.check_lookalike(dep("reqeusts"), {}), [])
+
+
+class HiddenCharacters(unittest.TestCase):
+    def check(self, name):
+        found = depwatch.check_hidden(dep(name))
+        return found[0].message if found else None
+
+    def test_cyrillic_letter_is_named_and_unmasked(self):
+        message = self.check("rеquests")
+        self.assertIn("U+0435 CYRILLIC SMALL LETTER IE", message)
+        self.assertIn('reads as "requests"', message)
+
+    def test_zero_width_space(self):
+        self.assertIn("U+200B ZERO WIDTH SPACE", self.check("req​uests"))
+
+    def test_kelvin_sign_is_not_a_k(self):
+        # With re.IGNORECASE, [a-z] matches U+212A; this test pins that the pattern does not use it.
+        self.assertIn("U+212A KELVIN SIGN", self.check("Keras"))
+
+    def test_fullwidth_letters_fold_to_ascii(self):
+        self.assertIn('reads as "six"', self.check("ｓｉｘ"))
+
+    def test_normal_names_pass(self):
+        for name in ["requests", "@types/node", "zope.interface", "Flask_Cors-2"]:
+            self.assertIsNone(self.check(name), name)
+
+
+class FetcherCache(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.fetcher = depwatch.Fetcher(self._tmp.name)
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def test_result_is_shaped_cached_and_reused(self):
+        with mock.patch.object(depwatch.Fetcher, "download", return_value={"rows": [1, 2]}) as download:
+            self.assertEqual(self.fetcher.get("u", 60, lambda d: d["rows"]), [1, 2])
+            self.assertEqual(self.fetcher.get("u", 60, lambda d: d["rows"]), [1, 2])
+        self.assertEqual(download.call_count, 1)
+        self.assertFalse(self.fetcher.stale)
+
+    def test_missing_package_is_an_answer(self):
+        with mock.patch.object(depwatch.Fetcher, "download", return_value=None):
+            self.assertIsNone(self.fetcher.get("u", 60))
+
+    def test_network_failure_uses_expired_copy_and_says_so(self):
+        with mock.patch.object(depwatch.Fetcher, "download", return_value=[1]):
+            self.fetcher.get("u", 60)
+        with mock.patch.object(depwatch.Fetcher, "download", side_effect=urllib.error.URLError("down")):
+            self.assertEqual(self.fetcher.get("u", -1), [1])  # max_age -1: cache is always expired
+        self.assertTrue(self.fetcher.stale)
+
+    def test_network_failure_without_cache_raises(self):
+        with mock.patch.object(depwatch.Fetcher, "download", side_effect=TimeoutError()):
+            with self.assertRaises(depwatch.NetworkError):
+                self.fetcher.get("u", 60)
+
+    def test_unexpected_response_shape_is_treated_as_a_failure(self):
+        with mock.patch.object(depwatch.Fetcher, "download", return_value={"changed": True}):
+            with self.assertRaises(depwatch.NetworkError):
+                self.fetcher.get("u", 60, lambda d: d["rows"])
+
+    def test_offline_mode_never_downloads(self):
+        offline = depwatch.Fetcher(self._tmp.name, offline=True)
+        with mock.patch.object(depwatch.Fetcher, "download") as download:
+            with self.assertRaises(depwatch.NetworkError):
+                offline.get("u", 60)
+        download.assert_not_called()
+        self.assertFalse(os.listdir(self._tmp.name))
+
+
+if __name__ == "__main__":
+    unittest.main()
