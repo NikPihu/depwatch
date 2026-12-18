@@ -164,3 +164,9 @@ Each entry: what happened, why, and what we changed. Nothing here is written aft
   with far-apart letters (`js-sia3`, `zs-sha3`) that the keyboard rule rejects by design; many target
   names under 5 letters (`tar`, `web3`, `bs58`, `gulp`), which the length rule skips by design; and
   semantic swaps (`discord.app`, `libcurl` for `pycurl`) that need word meaning, not spelling.
+- **Tried and reverted: the last 0.4% of disguise read-back.** The 7 misses are all characters where
+  NFKC normalisation and Unicode's lookalike table disagree: a monospace `𝟷` normalises to `1`, but
+  the table lists it as imitating `l` (as it does for `1` itself). Applying the table first fixed those
+  7 and broke hundreds, because the table maps a fullwidth hyphen to the Japanese long-vowel mark `ー`.
+  These 7 are ambiguous (`1` vs `l`, `I` vs `l`) rather than wrong, so the ordering stays as it was.
+  Line of work closed.
