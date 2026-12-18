@@ -1,8 +1,8 @@
 """depwatch benchmark: one score from 0 to 100, measured offline on real data, so every change can be
 judged by whether the number goes up.
 
-    python -m tests.benchmark            # print the score and its parts
-    python -m tests.benchmark --record   # also append the result to tests/data/score_history.csv
+    python -m tests.benchmark_test            # print the score and its parts
+    python -m tests.benchmark_test --record   # also append the result to tests/data/score_history.csv
 
 Parts (weights in brackets):
   pair recall      [30]  labelled typosquats from the Typomind study (malicious name -> its target)
@@ -17,6 +17,9 @@ Parts (weights in brackets):
   robustness       [10]  randomly corrupted dependency files handled without a crash
   speed            [5]   1,000 names checked in 1 s scores full, 10 s or more zero
 A program over 300 counted lines scores 0 (Sprint rule, counted like the official sprint_count.py).
+
+Named *_test so the official line counter skips it as a test file on every OS (on Windows it
+does not recognise the tests/ folder, because git lists paths with "/").
 """
 import ast
 import csv

@@ -1,6 +1,6 @@
 # Benchmark data
 
-Built by `python -m tests.build_datasets <raw folder>` and used by `python -m tests.benchmark`.
+Built by `python -m tests.build_datasets_test <raw folder>` and used by `python -m tests.benchmark_test`.
 Nothing here is read by depwatch itself.
 
 | File | What | Source |

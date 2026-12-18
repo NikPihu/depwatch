@@ -1,12 +1,15 @@
 """Builds the benchmark datasets in tests/data from raw downloads. Run once; the outputs are committed.
 
-    python -m tests.build_datasets <folder with the raw downloads>
+    python -m tests.build_datasets_test <folder with the raw downloads>
 
 The folder must contain (see tests/data/README.md for where each comes from):
     pypi_all.zip, npm_all.zip   OSV.dev advisory dumps
     typomind_attacks.csv        Typomind's labelled package-confusion attacks (MIT licence)
     pypi_simple.json            PyPI's full project index (JSON simple API)
 Popularity snapshots and the npm benign set are fetched through depwatch's own Fetcher.
+
+Named *_test so the official line counter skips it as a test file on every OS (on Windows it
+does not recognise the tests/ folder, because git lists paths with "/").
 """
 import csv
 import gzip
