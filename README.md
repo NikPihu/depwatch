@@ -282,8 +282,6 @@ All written down during the build in [DEVLOG.md](DEVLOG.md). The main ones:
   popular one (`tensorflow-gpu` vs `tensorflow-cpu`); that is why lookalikes are *medium* and
   `--ignore` exists. Measured alert rate: 0.9%.
 - **Only the most popular names are compared**: 5,000 on PyPI and 5,000 on npm, from dated snapshots.
-- **OSV.dev takes up to 1,000 queries per batch**; with more packages, the vulnerability check is
-  reported as skipped.
 - **It flags risk signals, not proven malware**, apart from OSV's own malware reports. It does not
   read package code.
 
