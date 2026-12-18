@@ -8,7 +8,7 @@ deprecated or abandoned packages, known vulnerabilities, malware reports, and pi
 invite dependency confusion.
 
 It is **one Python file with no dependencies of its own**: nothing to install, no account, no
-server. A tool that checks your supply chain should not add to it, and at 298 lines you can read
+server. A tool that checks your supply chain should not add to it, and at 300 lines you can read
 the whole thing before you trust it.
 
 ```
@@ -69,7 +69,8 @@ Registry answers are cached in `~/.cache/depwatch` (or `$DEPWATCH_CACHE`) for a 
 
 It reads `requirements*.txt` / `requirements*.in` (with `-r` includes, extras, markers, line
 continuations and index options), `pyproject.toml` (PEP 621, optional dependencies, PEP 735 groups,
-Poetry) and `package.json` (all four dependency sections, including `npm:` aliases). Folders such as
+Poetry), `package.json` (all four dependency sections, including `npm:` aliases) and `package-lock.json`
+(every installed package, including your dependencies' dependencies). Folders such as
 `node_modules`, `.venv` and `.git` are skipped.
 
 > ⚠️ `examples/risky-project` contains real malicious and typosquatted package names on purpose.
@@ -85,7 +86,7 @@ wrong are quiet: nothing fails, the wrong code just runs.
 |---|---|---|
 | 2016 | [left-pad](https://blog.npmjs.org/post/141577284765/kik-left-pad-and-npm), an 11-line npm package, was unpublished and builds broke worldwide | packages withdrawn or missing from the registry |
 | 2017 | [crossenv and dozens of other typosquats](https://blog.npmjs.org/post/163723642530/crossenv-malware-on-the-npm-registry) of popular npm packages stole environment variables | lookalike names |
-| 2018 | [event-stream](https://blog.npmjs.org/post/180565383195/details-about-the-event-stream-incident): a tired maintainer handed a popular package to a stranger, who added code to steal Bitcoin wallets | packages with no release for years |
+| 2018 | [event-stream](https://blog.npmjs.org/post/180565383195/details-about-the-event-stream-incident): a tired maintainer handed a popular package to a stranger, who hid code to steal Bitcoin wallets in a new dependency, `flatmap-stream` | packages with no release for years; `package-lock.json` (flags `flatmap-stream@0.1.1` as malware) |
 | 2021 | [Dependency confusion](https://medium.com/@alex.birsan/dependency-confusion-4a5d60fec610): public packages named like companies' internal ones were installed inside Apple, Microsoft and others | names that are not published at all; `--extra-index-url` |
 | 2021 | [Trojan Source](https://trojansource.codes/): invisible and lookalike Unicode characters make code read differently from what it does | hidden characters in package names |
 | 2022 | PyTorch's nightly builds, installed with `--extra-index-url`, pulled a fake `torchtriton` from public PyPI | `--extra-index-url` in requirements files |
@@ -201,7 +202,7 @@ research tools such as TypoGard report for real installs.
 
 | Command | What it proves |
 |---|---|
-| `python -m unittest` | 59 tests: every parser edge case, every check, the CLI end to end with canned network answers, every bug found so far, and the oracle comparison (~20 s) |
+| `python -m unittest` | 62 tests: every parser edge case, every check, the CLI end to end with canned network answers, every bug found so far, and the oracle comparison (~20 s) |
 | `DEPWATCH_FULL_FUZZ=1 python -m unittest tests.test_oracle` | the same oracle comparison on 9,000 names (~1 min) |
 | `python -m tests.redteam_test` | 18 hostile inputs against the real CLI: deep `-r` chains, byte-order marks, UTF-16, binary files, 10 MB lines, JSON nested 100,000 deep, corrupted caches, odd names |
 | `python -m tests.benchmark_test` | the score on real data (see above) |
@@ -271,8 +272,10 @@ All written down during the build in [DEVLOG.md](DEVLOG.md). The main ones:
 
 ## Limitations
 
-- **Only direct dependencies.** Lockfiles (`package-lock.json`, `poetry.lock`) are not read, so
-  packages pulled in by your dependencies are not checked.
+- **Transitive dependencies: npm only, and only for vulnerabilities and malware.** `package-lock.json`
+  is read (every installed package, exact versions, OSV in batches of 1,000), but those packages get no
+  lookalike or registry checks: other maintainers chose them, and there can be thousands. Python
+  lockfiles (`poetry.lock`, `uv.lock`) are not read yet.
 - **Vulnerabilities need exact versions.** Ranges like `>=2.0` are checked for malware reports only;
   the report says how many. Pin with `pip freeze` or a lockfile to include them.
 - **Lookalikes are a signal, not a verdict.** A real but unpopular package can sit one letter from a
@@ -297,8 +300,8 @@ Measured with the official counter: put `sprint_count.py` from the brief in the 
 and run `python3 sprint_count.py`.
 
 ```
-   298  depwatch.py
-   298  TOTAL of 300: inside the limit
+   300  depwatch.py
+   300  TOTAL of 300: inside the limit
 ```
 
 Tests and the benchmark (`tests/`), docs, diagrams and data files are free under the Sprint rules.

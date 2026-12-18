@@ -1,5 +1,6 @@
 """End-to-end tests of the command line, with every network call answered by canned data."""
 import contextlib
+import json
 import io
 import os
 import tempfile
@@ -97,6 +98,21 @@ class Cli(unittest.TestCase):
     def test_single_index_url_is_fine(self):
         self.write("requirements.txt", "--index-url https://pypi.example.org/simple\nrequests\n")
         self.assertEqual(self.run_cli()[0], 0)
+
+    def test_lockfile_packages_get_osv_in_batches_but_no_lookalike_or_registry_calls(self):
+        packages = {f"node_modules/pkg{i}": {"version": "1.0.0"} for i in range(1500)}
+        packages["node_modules/evilpkg"] = {"version": "1.0.0"}
+        packages["node_modules/lodahs"] = {"version": "1.0.0"}  # a lookalike, but chosen by someone else
+        self.write("package-lock.json", json.dumps({"lockfileVersion": 3, "packages": packages}))
+        calls = []
+        def counting(url, body=None):
+            calls.append((url, len(body["queries"]) if body else 0))
+            return fake_download(url, body)
+        code, out = self.run_cli(download=counting)
+        self.assertIn("malware: OSV reports this package as malicious: MAL-2025-1", out)
+        self.assertNotIn("lookalike", out)
+        self.assertEqual([n for url, n in calls if "osv" in url], [1000, 502])
+        self.assertFalse([url for url, n in calls if "registry.npmjs.org" in url])
 
     def test_fail_on_threshold(self):
         self.write("requirements.txt", "nose==1.3.7\n")  # only a low finding

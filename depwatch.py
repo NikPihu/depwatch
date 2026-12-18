@@ -78,14 +78,10 @@ def read(path, loader, kind):
 def parse_requirement(text, source):
     """Parse one PEP 508 requirement. Returns None for things not installed from the registry."""
     if not text or "://" in text or text.startswith((".", "/", "\\")):
-        return None  # URLs and local paths: no registry name to look up
-    match = REQ_LINE.match(text)
-    if not match:
+        return None  # URLs, local paths and "name @ https://..." references: no registry name to look up
+    if not (match := REQ_LINE.match(text)):
         raise ManifestError(f"{source}: cannot read requirement {text!r}")
-    spec = match.group(3).split(";", 1)[0]
-    if spec.lstrip().startswith("@"):
-        return None  # "name @ https://..." direct reference
-    pin = PIN.search(spec)
+    pin = PIN.search(match.group(3).split(";", 1)[0])  # an exact pin before any ;environment marker
     return Dep(match.group(1), "PyPI", pin and pin.group(1), source)
 
 
@@ -103,8 +99,7 @@ def parse_requirements(path, seen=frozenset()):
             pending += raw.rstrip()[:-1] + " "
             continue
         line, pending = re.sub(r"(^|\s)#.*", "", pending + raw).strip(), ""
-        include = re.match(r"(?:-r|--requirement)[=\s]*(\S+)", line)
-        if include:
+        if include := re.match(r"(?:-r|--requirement)[=\s]*(\S+)", line):
             deps += parse_requirements(os.path.join(os.path.dirname(path), include.group(1)), seen | {real})
         elif line.startswith("--extra-index-url"):  # recorded as a pseudo-dependency, reported by scan()
             deps.append(Dep("--extra-index-url", "pip", None, f"{path}:{start}"))
@@ -131,8 +126,7 @@ def parse_package_json(path):
         table = data.get(section) if isinstance(data, dict) else None
         for name, spec in table.items() if isinstance(table, dict) else []:
             spec = str(spec).strip()
-            alias = NPM_ALIAS.match(spec)  # "x": "npm:y@1.0" installs package y under the name x
-            if alias:
+            if alias := NPM_ALIAS.match(spec):  # "x": "npm:y@1.0" installs package y under the name x
                 name, spec = alias.group(1), alias.group(2) or ""
             elif re.match(r"(file|link|workspace|git|github|https?):|git\+", spec) or "/" in spec:
                 continue  # installed from a path, a git host or a URL, not from the registry
@@ -141,7 +135,18 @@ def parse_package_json(path):
     return deps
 
 
-PARSERS = {"package.json": parse_package_json, "pyproject.toml": parse_pyproject}
+def parse_npm_lock(path):
+    """Every package npm actually installed (lockfile v2/v3), with its exact version: the dependencies of
+    your dependencies, where event-stream's malicious flatmap-stream hid in 2018. Linked workspace
+    folders are skipped; the same name and version installed in several places is reported once."""
+    data = read(path, json.loads, "JSON")
+    packages = data.get("packages") if isinstance(data, dict) else None
+    return [Dep(key.rsplit("node_modules/", 1)[1], "npm", meta["version"], f"{path} (installed)")
+            for key, meta in (packages.items() if isinstance(packages, dict) else [])
+            if "node_modules/" in key and isinstance(meta, dict) and isinstance(meta.get("version"), str)]
+
+
+PARSERS = {"package.json": parse_package_json, "pyproject.toml": parse_pyproject, "package-lock.json": parse_npm_lock}
 
 
 def find_manifests(root):
@@ -342,12 +347,12 @@ def check_health(dep, facts, now):
 def check_vulns(deps, fetcher):
     """Ask OSV.dev about every dependency in one batch request. Pinned versions are checked for both
     vulnerabilities and malware; without a version, OSV returns advisories for any version, of which only
-    malware reports (which cover every version) apply. OSV takes up to 1,000 queries per batch; bigger
-    projects get this check reported as skipped."""
-    found = []
-    body = {"queries": [{"package": {"name": normalize(d.name, d.ecosystem), "ecosystem": d.ecosystem},
-                         **({"version": d.version} if d.version else {})} for d in deps]}
-    results = fetcher.get(OSV_BATCH, DAY, lambda r: [[v["id"] for v in x.get("vulns", [])] for x in r["results"]], body)
+    malware reports (which cover every version) apply."""
+    found, ids_only = [], lambda r: [[v["id"] for v in x.get("vulns", [])] for x in r["results"]]
+    queries = [{"package": {"name": normalize(d.name, d.ecosystem), "ecosystem": d.ecosystem},
+                **({"version": d.version} if d.version else {})} for d in deps]
+    results = [ids for start in range(0, len(queries), 1000)  # OSV takes at most 1,000 queries per batch
+               for ids in fetcher.get(OSV_BATCH, DAY, ids_only, {"queries": queries[start:start + 1000]})]
     for d, all_ids in zip(deps, results):
         ids = all_ids if d.version else [i for i in all_ids if i.startswith("MAL-")]
         malware = [i for i in ids if i.startswith("MAL-")]  # OSV's prefix for malicious-package reports
@@ -390,12 +395,15 @@ def scan(root, fetcher, ignore=frozenset()):
     ranks = {eco: safely(f"lookalike check for {eco} (data/popular-{eco.lower()}.txt missing)", Popular([], eco),
                          popular, eco) for eco in {d.ecosystem for d in deps}}
     hidden = {d: check_hidden(d) for d in deps}  # a disguised name is reported once, not again as missing
-    findings += [f for d in deps for f in hidden[d] or check_lookalike(d, ranks[d.ecosystem])]
+    # Packages only in a lockfile were chosen by other maintainers, not typed by you, and can number in
+    # the thousands: they get the hidden-character and OSV checks, but no lookalike or registry calls.
+    direct = [d for d in deps if not hidden[d] and not d.source.endswith("(installed)")]
+    findings += sum(hidden.values(), []) + [f for d in direct for f in check_lookalike(d, ranks[d.ecosystem])]
     clean, now = [d for d in deps if not hidden[d]], datetime.now(timezone.utc)
     with ThreadPoolExecutor(max_workers=8) as pool:  # one registry call per package dominates run time
         facts = list(pool.map(lambda d: safely(f"health check for some {d.ecosystem} packages (registry unreachable)",
-                                               NetworkError, registry_facts, d.name, d.ecosystem, fetcher), clean))
-    findings += [f for d, fact in zip(clean, facts) if fact is not NetworkError for f in check_health(d, fact, now)]
+                                               NetworkError, registry_facts, d.name, d.ecosystem, fetcher), direct))
+    findings += [f for d, fact in zip(direct, facts) if fact is not NetworkError for f in check_health(d, fact, now)]
     findings += safely("vulnerability check (OSV.dev unreachable)", [], check_vulns, clean, fetcher)
     findings.sort(key=lambda f: (-SEVERITIES.index(f.severity), f.dep.source, f.dep.name))
     return deps, findings, problems, sorted(skipped), files

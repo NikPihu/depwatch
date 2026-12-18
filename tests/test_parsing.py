@@ -114,6 +114,22 @@ class PackageJson(TempProject):
         self.assertEqual(self.parse("[1, 2, 3]"), [])
 
 
+class NpmLock(TempProject):
+    def test_installed_packages_with_exact_versions(self):
+        path = self.write("package-lock.json", json.dumps({"lockfileVersion": 3, "packages": {
+            "": {"name": "app"}, "node_modules/a": {"version": "1.0.0"}, "node_modules/a/node_modules/@s/b": {"version": "2.0.0"},
+            "node_modules/c": {"version": "1.0.0"}, "node_modules/d/node_modules/c": {"version": "1.0.0"},
+            "packages/local": {"version": "0.0.1"}, "node_modules/linked": {"link": True, "resolved": "packages/local"}}}))
+        deps = depwatch.parse_npm_lock(path)
+        self.assertEqual(sorted({(d.name, d.version) for d in deps}), [("@s/b", "2.0.0"), ("a", "1.0.0"), ("c", "1.0.0")])
+        self.assertTrue(all(d.source.endswith("(installed)") for d in deps))
+
+    def test_wrong_shapes_and_old_lockfiles_give_nothing(self):
+        self.assertEqual(depwatch.parse_npm_lock(self.write("package-lock.json", '{"lockfileVersion": 1}')), [])
+        self.assertEqual(depwatch.parse_npm_lock(self.write("package-lock.json", '{"packages": [1]}')), [])
+        self.assertEqual(depwatch.parse_npm_lock(self.write("package-lock.json", '{"packages": {"node_modules/x": 3}}')), [])
+
+
 class Pyproject(TempProject):
     def test_pep621_optional_groups_and_poetry(self):
         path = self.write("pyproject.toml", """

@@ -173,3 +173,12 @@ Each entry: what happened, why, and what we changed. Nothing here is written aft
 - **README and diagrams refreshed** with the current numbers (score 57.26, alert rate 0.9%, pair
   recall 22%, 66% of attacks whose target is in our lists), the new rules, a "How it is tested"
   section and the red-team findings.
+- **`package-lock.json` support.** Every package npm actually installed, with exact versions, so the
+  dependencies of your dependencies are checked too. Tested on the real 2018 event-stream lockfile
+  entries: live OSV flags `flatmap-stream@0.1.1` (the hidden payload) as malware `MAL-2025-20690`.
+  Design: lockfile-only packages get the hidden-character and OSV checks but no lookalike or registry
+  calls (other maintainers chose them, a project can have thousands, and 0.9% false lookalikes on
+  1,000 packages would be ~9 false warnings), and OSV is now queried in batches of 1,000, so a big
+  lockfile is no longer "skipped". Lines: the redundant `name @ url` check (URLs are already caught by
+  `://`) and three assign-then-test pairs rewritten with `:=` paid for it. **Exactly 300 lines.** Score
+  unchanged (57.26): the benchmark measures name checks, not lockfiles; three new tests cover it.
