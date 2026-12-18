@@ -253,7 +253,7 @@ All written down during the build in [DEVLOG.md](DEVLOG.md). The main ones:
 - **Lookalikes are a signal, not a verdict.** A real but unpopular package can sit one letter from a
   popular one (`tensorflow-gpu` vs `tensorflow-cpu`); that is why lookalikes are *medium* and
   `--ignore` exists. Measured alert rate: 1.4%.
-- **Only the most popular names are compared**: 5,000 on PyPI and 2,000 on npm, from dated snapshots.
+- **Only the most popular names are compared**: 5,000 on PyPI and 5,000 on npm, from dated snapshots.
 - **OSV.dev takes up to 1,000 queries per batch**; with more packages, the vulnerability check is
   reported as skipped.
 - **It flags risk signals, not proven malware**, apart from OSV's own malware reports. It does not

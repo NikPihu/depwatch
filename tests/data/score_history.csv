@@ -6,3 +6,4 @@ time_utc,commit,score,pair_recall,osv_recall,false_alarms,disguises,robustness,s
 2026-12-18 19:53,0a7a4c1,53.28,0.1690,0.0181,0.7200,0.9961,1.0000,1.0000,0.0140,297,dependency-confusion warning for --extra-index-url
 2026-12-18 19:59,8ce7574,54.31,0.1591,0.0175,0.7733,0.9961,1.0000,1.0000,0.0113,297,first letter must match for a typo
 2026-12-18 20:03,baa2cb7,55.42,0.1552,0.0162,0.8233,0.9961,1.0000,1.0000,0.0088,299,keyboard adjacency: a wrong letter must be a neighbouring key or a vowel
+2026-12-18 20:06,3a06901,57.02,0.2083,0.0162,0.8233,0.9961,1.0000,1.0000,0.0088,299,"npm popular list 2,000 -> 5,000 (affordable now that false alarms are lower)"

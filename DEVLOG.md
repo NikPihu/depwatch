@@ -126,3 +126,10 @@ Each entry: what happened, why, and what we changed. Nothing here is written aft
   names often differ by one far-apart letter (`pyamg` / `pyaml` is fine, but `requemts` is more likely
   another word than a slip). Alert rate 1.13% → **0.88%**, recall 15.9% → 15.5%: **score 54.31 →
   55.42**. 299 lines by the official counter.
+- **Bigger npm list, now affordable.** With the alert rate below 1%, list sizes were re-measured
+  (zero-line change): a bigger PyPI list still loses (10,000: alert rate 1.2%), but npm 2,000 → 5,000
+  raised pair recall from 15.5% to 20.8% at the same alert rate, because most documented attacks are
+  on npm. 8,000 scored a little higher (57.77), but the false-alarm set is the snapshot's names just
+  below the list, and at 8,000 only 2,000 of them remain, so part of that gain could be the test set
+  shrinking. We took 5,000 and added a guard to the benchmark that fails if a list size leaves fewer
+  than 2,000 "just below" names. **Score 55.42 → 57.02.**

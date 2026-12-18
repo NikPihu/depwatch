@@ -162,6 +162,9 @@ def run():
     holdout = {eco: [n for n, d in load(f"malicious_{eco.lower()}.csv.gz") if d >= HOLDOUT] for eco in popular}
     m["osv_recall"] = sum(rate(sample(holdout[eco]), eco, ranks) for eco in popular) / 2
     near = {eco: popular[eco][depwatch.TOP[eco]:] for eco in popular}  # legitimate, just below the cut-off
+    # Guard against measuring false alarms on a shrinking set: a list that swallows almost all of the
+    # snapshot would leave few "just below" names, and the alert rate would look better than it is.
+    assert all(len(names) >= SAMPLE for names in near.values()), "popular list too close to the snapshot size"
     alarms = [rate(sample([r[0] for r in load("benign_pypi.csv.gz")]), "PyPI", ranks),
               rate(sample(near["PyPI"]), "PyPI", ranks), rate(sample(near["npm"]), "npm", ranks)]
     m["alert_rate"] = sum(alarms) / len(alarms)

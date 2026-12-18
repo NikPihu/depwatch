@@ -17,7 +17,7 @@ HEADERS = {"User-Agent": f"depwatch/{VERSION} (+https://github.com/NikPihu/depwa
 # Data files shipped next to this script: popularity snapshots and Unicode's lookalike table (data/README.md).
 DATA = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data")
 OSV_BATCH = "https://api.osv.dev/v1/querybatch"
-DAY, STALE_YEARS, SEVERITIES, TOP = 86400, 2, ("low", "medium", "high"), {"PyPI": 5000, "npm": 2000}
+DAY, STALE_YEARS, SEVERITIES, TOP = 86400, 2, ("low", "medium", "high"), {"PyPI": 5000, "npm": 5000}
 # Spelled out in both cases on purpose: with re.IGNORECASE, [a-z] also matches the Kelvin sign (U+212A)
 # and the long s (U+017F), which would let exactly the characters we hunt for pass as normal letters.
 NAME_CHARS = re.compile(r"[A-Za-z0-9._@/-]")
