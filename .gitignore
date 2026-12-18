@@ -1,0 +1,5 @@
+__pycache__/
+*.pyc
+.depwatch-cache/
+# planning notes from before kickoff, not part of the project
+Code_Olympics_Project_Ideas.pdf
