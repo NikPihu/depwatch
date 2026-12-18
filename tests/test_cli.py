@@ -86,6 +86,18 @@ class Cli(unittest.TestCase):
         self.assertLess(out.index("HIGH"), out.index("MEDIUM"))
         self.assertLess(out.index("MEDIUM"), out.index("LOW"))
 
+    def test_extra_index_url_is_a_dependency_confusion_risk(self):
+        self.write("requirements.txt", "--extra-index-url https://download.pytorch.org/whl/nightly\nrequests\n")
+        code, out = self.run_cli()
+        self.assertEqual(code, 1)
+        self.assertIn("HIGH    --extra-index-url (pip)", out)
+        self.assertIn("dependency-confusion: pip mixes this index with public PyPI", out)
+        self.assertIn("1 packages in 1 files", out)  # the option is not counted as a package
+
+    def test_single_index_url_is_fine(self):
+        self.write("requirements.txt", "--index-url https://pypi.example.org/simple\nrequests\n")
+        self.assertEqual(self.run_cli()[0], 0)
+
     def test_fail_on_threshold(self):
         self.write("requirements.txt", "nose==1.3.7\n")  # only a low finding
         self.assertEqual(self.run_cli()[0], 0)

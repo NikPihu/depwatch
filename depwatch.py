@@ -102,6 +102,8 @@ def parse_requirements(path, seen=frozenset()):
         include = re.match(r"(?:-r|--requirement)[=\s]*(\S+)", line)
         if include:
             deps += parse_requirements(os.path.join(os.path.dirname(path), include.group(1)), seen | {real})
+        elif line.startswith("--extra-index-url"):  # recorded as a pseudo-dependency, reported by scan()
+            deps.append(Dep("--extra-index-url", "pip", None, f"{path}:{start}"))
         elif line and not line.startswith("-"):  # other options (-c, -i, --hash...) name no package
             deps += filter(None, [parse_requirement(line, f"{path}:{start}")])
     return deps
@@ -362,6 +364,12 @@ def scan(root, fetcher, ignore=frozenset()):
     # dict.fromkeys drops repeats: a file reached both by -r and by the folder walk is read twice.
     ignore = {normalize(name, "PyPI") for name in ignore}  # PyPI's rules: case and separators do not matter
     deps = [d for d in dict.fromkeys(deps) if normalize(d.name, "PyPI") not in ignore]
+    # pip takes the highest version found on ANY index, so a public package named like a private one wins:
+    # dependency confusion (Birsan, 2021), and how PyTorch nightly got a fake "torchtriton" in Dec 2022.
+    findings += [Finding(d, "high", "dependency-confusion", "pip mixes this index with public PyPI and installs "
+                         "whichever has the highest version", "use one --index-url that proxies PyPI, or pin with "
+                         "--require-hashes") for d in deps if d.ecosystem == "pip"]
+    deps = [d for d in deps if d.ecosystem != "pip"]
 
     def safely(skipped_check, fallback, fetch, *args):
         """Fetch data for one check; if it cannot be fetched, record which check was skipped instead."""

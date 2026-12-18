@@ -1,4 +1,5 @@
 # A deliberately risky requirements file for trying depwatch. Do NOT install it.
+--extra-index-url https://download.pytorch.org/whl/nightly   # mixes a private index with PyPI
 requests==2.31.0
 reqeusts==1.0.0          # typo of requests
 djnago                   # typo of django

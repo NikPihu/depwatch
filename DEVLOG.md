@@ -103,3 +103,11 @@ Each entry: what happened, why, and what we changed. Nothing here is written aft
 - **The official counter misread our benchmark on Windows.** It recognises test files by the `tests/`
   folder, splitting paths on `\`, while git lists them with `/`; it counted the benchmark as program
   code (492 lines). The benchmark tools are now named `*_test.py`, which it recognises on every OS.
+
+## 19 Dec: improvement loop
+
+- **Dependency confusion via `--extra-index-url`.** pip installs the highest version found on *any*
+  index, so a public package named like a private one wins. That is how PyTorch's nightly builds pulled
+  a fake `torchtriton` from PyPI in December 2022. depwatch now reports the option itself (high), with
+  the fix (one `--index-url` that proxies PyPI, or `--require-hashes`). The offline benchmark cannot
+  measure this (score unchanged, 53.28); two CLI tests cover it. 297 lines.
