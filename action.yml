@@ -1,7 +1,7 @@
 # GitHub Action: run depwatch in CI. The step fails when a finding reaches --fail-on (exit 1) or when
 # part of the scan could not be done (exit 2), so "could not check" never passes as "all clear".
 #
-#   - uses: actions/checkout@v4
+#   - uses: actions/checkout@v5
 #   - uses: NikPihu/depwatch@main
 #     with:
 #       fail-on: high

@@ -87,7 +87,7 @@ Both are configuration only (no extra code, nothing installed): depwatch runs fr
 **GitHub Action**: the step fails on findings (exit 1) and on an incomplete scan (exit 2).
 
 ```yaml
-- uses: actions/checkout@v4
+- uses: actions/checkout@v5
 - uses: NikPihu/depwatch@main
   with:
     fail-on: high                 # optional, default medium
