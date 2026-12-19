@@ -11,6 +11,10 @@ It is **one Python file with no dependencies of its own**: nothing to install, n
 server. A tool that checks your supply chain should not add to it, and at 300 lines you can read
 the whole thing before you trust it.
 
+![depwatch run on the risky example: dependency confusion, a Cyrillic letter hidden in "requests", flatmap-stream and lodahs flagged as malware, crossenv as a lookalike of cross-env, and an old jinja2 with 18 vulnerabilities](docs/demo.svg)
+
+<details><summary>The same run as text</summary>
+
 ```
 $ python depwatch.py examples/risky-project
 depwatch 0.1.0: 18 packages in 4 files, 25 findings
@@ -37,7 +41,9 @@ LOW     nose==1.3.7 (PyPI)  examples/risky-project/requirements.txt:9
 ...
 ```
 
-(Real output, shortened. `lodahs` was put in the example as a plain typo of `lodash`; OSV turned
+</details>
+
+(Real output, shortened; `docs/demo.svg` is drawn from the same run. `lodahs` was put in the example as a plain typo of `lodash`; OSV turned
 out to have a malware report for it, which is how the malware check came about.)
 
 ## Quick start
@@ -69,9 +75,40 @@ Registry answers are cached in `~/.cache/depwatch` (or `$DEPWATCH_CACHE`) for a 
 
 It reads `requirements*.txt` / `requirements*.in` (with `-r` includes, extras, markers, line
 continuations and index options), `pyproject.toml` (PEP 621, optional dependencies, PEP 735 groups,
-Poetry), `package.json` (all four dependency sections, including `npm:` aliases) and `package-lock.json`
-(every installed package, including your dependencies' dependencies). Folders such as
-`node_modules`, `.venv` and `.git` are skipped.
+Poetry), `package.json` (all four dependency sections, including `npm:` aliases), and the lockfiles
+`package-lock.json`, `poetry.lock` and `uv.lock` (every installed package with its exact version,
+including your dependencies' dependencies). Folders such as `node_modules`, `.venv` and `.git` are
+skipped.
+
+### In CI and before every commit
+
+Both are configuration only (no extra code, nothing installed): depwatch runs from its own checkout.
+
+**GitHub Action**: the step fails on findings (exit 1) and on an incomplete scan (exit 2).
+
+```yaml
+- uses: actions/checkout@v4
+- uses: NikPihu/depwatch@main
+  with:
+    fail-on: high                 # optional, default medium
+    ignore: my-internal-package   # optional, space-separated
+```
+
+**pre-commit hook**: runs only when a commit touches a dependency file.
+
+```yaml
+repos:
+  - repo: https://github.com/NikPihu/depwatch
+    rev: main
+    hooks:
+      - id: depwatch
+```
+
+The hook runs `depwatch.py` with the `python3` on your PATH. On Windows, where `python3` is often
+only the Microsoft Store shortcut, use the Action or run `python depwatch.py` directly. This
+repository's own CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs the tests on Linux
+and Windows with Python 3.11 and 3.13, and runs the Action on the risky example, checking that the
+build fails as it should.
 
 > ⚠️ `examples/risky-project` contains real malicious and typosquatted package names on purpose.
 > **Do not install it.** GitHub may also warn about a hidden Unicode character in its
@@ -198,14 +235,22 @@ variants with far-apart letters, targets under 5 letters (`tar`, `gulp`), and sw
 than spelling (`discord.app`). The 0.9% alert rate is close to, but still above, the ~0.5% that
 research tools such as TypoGard report for real installs.
 
+The offline score cannot see one rule that needs the registry: a lookalike with a long release
+history is lowered to *low* (next section). Measured separately against the live registries, it
+lowered 32 of the 55 false alarms in the benchmark's samples of real packages, and **0 of the 183
+attacks** depwatch flags (documented typosquats plus 2,000 OSV malware reports from before the
+holdout date). At the default `--fail-on medium`, that takes the alert rate on real packages from
+0.9% to about 0.4%.
+
 ## How it is tested
 
 | Command | What it proves |
 |---|---|
-| `python -m unittest` | 62 tests: every parser edge case, every check, the CLI end to end with canned network answers, every bug found so far, and the oracle comparison (~20 s) |
+| `python -m unittest` | 71 tests: every parser edge case, every check, the CLI end to end with canned network answers, every bug found so far, and the oracle comparison (~20 s) |
 | `DEPWATCH_FULL_FUZZ=1 python -m unittest tests.test_oracle` | the same oracle comparison on 9,000 names (~1 min) |
 | `python -m tests.redteam_test` | 18 hostile inputs against the real CLI: deep `-r` chains, byte-order marks, UTF-16, binary files, 10 MB lines, JSON nested 100,000 deep, corrupted caches, odd names |
 | `python -m tests.benchmark_test` | the score on real data (see above) |
+| `python -m tests.release_history_test` | the release-history rule against the live registries: 32 of 55 false alarms lowered, 0 of 183 attacks (needs the network) |
 
 ## What it checks
 
@@ -216,7 +261,7 @@ research tools such as TypoGard report for real installs.
 | **vulnerable** | high | Other OSV.dev advisories for the pinned version (PyPI and npm, one batch request) |
 | **missing** | high | The name is not published (or was unpublished): anyone could register it and the next install runs their code |
 | **dependency-confusion** | high | `--extra-index-url` in a requirements file: pip installs the highest version from any index |
-| **lookalike** | medium | One typo from a popular package (5+ letters, same first letter, a replaced letter must be a neighbouring key), the same name without separators or scope (`crossenv` / `cross-env`, `babelcli` / `@babel/cli`), or a popular name with a squatter's affix (`requests-python`, `jquery.js`) |
+| **lookalike** | medium (low for an established project) | One typo from a popular package (5+ letters, same first letter, a replaced letter must be a neighbouring key), the same name without separators or scope (`crossenv` / `cross-env`, `babelcli` / `@babel/cli`), or a popular name with a squatter's affix (`requests-python`, `jquery.js`). Lowered to *low* when the registry shows 10+ releases with the first 3+ years ago |
 | **withdrawn** | high (PyPI) / medium (npm) | The pinned version was yanked (PyPI) or deprecated (npm), with the maintainers' reason |
 | **deprecated** | medium | The package itself is deprecated (npm) or marked `Development Status :: 7 - Inactive` (PyPI) |
 | **unmaintained** | low | No release for 2+ years |
@@ -238,6 +283,12 @@ Data sources: [PyPI JSON API](https://docs.pypi.org/api/json/), the npm registry
   names flagged siblings like `google-cloud-dns` / `google-cloud-kms` and `pipx` / `pipex`; people
   rarely mistype a first letter (`yaql` / `yarl` are both real); and one far-apart wrong letter
   (`requemts`) is more often a different word than a slip. Together: alert rate 3.0% → 0.9%.
+- **A long history lowers a lookalike, never hides it.** Following TypoSmart (Jiang et al., 2025),
+  which uses registry metadata to cut false alarms: squats are removed or abandoned within weeks,
+  so a name with 10+ releases and a first release 3+ years ago is reported as *low*, with the
+  reason ("45 releases since 2013"). It stays in the report; only the exit code at the default
+  `--fail-on medium` changes. A package taken over later is a different risk, which the
+  unmaintained, deprecated and malware checks cover.
 - **Proved, not assumed.** The fast path (index + linear one-typo check) is compared in
   `tests/test_oracle.py` with a slow reference that checks every popular name with a textbook
   edit-distance table: identical answers on 9,000 fuzzed names and 20,000 random pairs. Three planted
@@ -272,15 +323,17 @@ All written down during the build in [DEVLOG.md](DEVLOG.md). The main ones:
 
 ## Limitations
 
-- **Transitive dependencies: npm only, and only for vulnerabilities and malware.** `package-lock.json`
-  is read (every installed package, exact versions, OSV in batches of 1,000), but those packages get no
-  lookalike or registry checks: other maintainers chose them, and there can be thousands. Python
-  lockfiles (`poetry.lock`, `uv.lock`) are not read yet.
+- **Transitive dependencies get vulnerability and malware checks only.** `package-lock.json`,
+  `poetry.lock` and `uv.lock` are read (every installed package, exact versions, OSV in batches of
+  1,000), but those packages get no lookalike or registry checks: other maintainers chose them, and
+  there can be thousands. `yarn.lock`, `pnpm-lock.yaml` and `Pipfile.lock` are not read. Packages
+  from git, a folder or a private Poetry index are skipped, because public registries cannot know them.
 - **Vulnerabilities need exact versions.** Ranges like `>=2.0` are checked for malware reports only;
   the report says how many. Pin with `pip freeze` or a lockfile to include them.
 - **Lookalikes are a signal, not a verdict.** A real but unpopular package can sit one letter from a
   popular one (`tensorflow-gpu` vs `tensorflow-cpu`); that is why lookalikes are *medium* and
-  `--ignore` exists. Measured alert rate: 0.9%.
+  `--ignore` exists. Measured alert rate: 0.9% on names alone, about 0.4% at medium once release
+  history is checked.
 - **Only the most popular names are compared**: 5,000 on PyPI and 5,000 on npm, from dated snapshots.
 - **It flags risk signals, not proven malware**, apart from OSV's own malware reports. It does not
   read package code.
