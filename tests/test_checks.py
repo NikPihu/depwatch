@@ -75,6 +75,41 @@ class Lookalike(unittest.TestCase):
         self.assertEqual(depwatch.check_lookalike(dep("reqeusts"), depwatch.Popular([], "PyPI")), [])
 
 
+class EstablishedProjects(unittest.TestCase):
+    """A lookalike with a long release history is reported as low (TypoSmart idea). Measured on 19 Dec:
+    32 of 55 false alarms on real packages lowered, 0 of 183 caught attacks (tests/release_history_test.py)."""
+    OLD = {"versions": [str(i) for i in range(12)], "first": "2015-03-01T10:00:00Z", "last": "2025-01-01T00:00:00Z"}
+
+    def finding(self, facts):
+        return depwatch.check_lookalike(dep("reqeusts"), PYPI, facts)[0]
+
+    def test_long_history_lowers_severity_and_says_why(self):
+        found = self.finding(self.OLD)
+        self.assertEqual(found.severity, "low")
+        self.assertIn("12 releases since 2015", found.message)
+
+    def test_few_releases_or_recent_start_stay_medium(self):
+        self.assertEqual(self.finding({**self.OLD, "versions": ["1.0"] * 9}).severity, "medium")
+        recent = f"{depwatch.datetime.now().year}-01-01T00:00:00Z"
+        self.assertEqual(self.finding({**self.OLD, "first": recent}).severity, "medium")
+
+    def test_no_facts_unknown_date_or_old_cache_stay_medium(self):
+        for facts in (None, depwatch.NetworkError, {**self.OLD, "first": None},
+                      {"versions": self.OLD["versions"], "last": self.OLD["last"]}):  # cached before "first"
+            self.assertEqual(self.finding(facts).severity, "medium", facts)
+
+    def test_registry_answers_give_first_and_last_release(self):
+        pypi = depwatch.pypi_facts({"info": {"classifiers": []}, "releases": {
+            "1.0": [{"upload_time_iso_8601": "2016-01-02T00:00:00Z", "yanked": False, "yanked_reason": None}],
+            "2.0": [{"upload_time_iso_8601": "2020-05-06T00:00:00Z", "yanked": False, "yanked_reason": None}],
+            "3.0": []}})
+        self.assertEqual((pypi["first"], pypi["last"]), ("2016-01-02T00:00:00Z", "2020-05-06T00:00:00Z"))
+        npm = depwatch.npm_facts({"versions": {"1.0.0": {}, "1.1.0": {}}, "dist-tags": {"latest": "1.1.0"},
+                                  "time": {"created": "2011-01-01T00:00:00Z", "modified": "2024-01-01T00:00:00Z",
+                                           "1.0.0": "2012-01-01T00:00:00Z", "1.1.0": "2013-01-01T00:00:00Z"}})
+        self.assertEqual((npm["first"], npm["last"]), ("2012-01-01T00:00:00Z", "2013-01-01T00:00:00Z"))
+
+
 class HiddenCharacters(unittest.TestCase):
     def check(self, name):
         found = depwatch.check_hidden(dep(name))
