@@ -1,0 +1,30 @@
+name: ci
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  tests:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        python: ["3.11", "3.13"]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      # The unit tests never touch the network (registries and OSV are replaced by canned answers).
+      - run: python -m unittest -v
+  action:
+    # Runs this repository's own action on the deliberately risky example: the step must FAIL.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - id: scan
+        uses: ./
+        continue-on-error: true
+        with:
+          path: examples/risky-project
+      - name: the example must fail the build
+        run: test "${{ steps.scan.outcome }}" = failure

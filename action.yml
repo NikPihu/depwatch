@@ -1,0 +1,39 @@
+# GitHub Action: run depwatch in CI. The step fails when a finding reaches --fail-on (exit 1) or when
+# part of the scan could not be done (exit 2), so "could not check" never passes as "all clear".
+#
+#   - uses: actions/checkout@v4
+#   - uses: NikPihu/depwatch@main
+#     with:
+#       fail-on: high
+#       ignore: my-internal-package another-one
+name: depwatch
+description: Flag lookalike, disguised, missing, abandoned, vulnerable or malicious dependencies (stdlib only).
+branding:
+  icon: shield
+  color: orange
+inputs:
+  path:
+    description: Project folder or one dependency file.
+    default: "."
+  fail-on:
+    description: Fail the step at this severity or above (low, medium or high).
+    default: medium
+  ignore:
+    description: Space-separated package names to trust (each becomes --ignore NAME).
+    default: ""
+runs:
+  using: composite
+  steps:
+    # GitHub-hosted runners already have Python 3.11+, so nothing is installed. Inputs reach the
+    # script through env, never pasted into it, so a package name cannot inject shell code.
+    - shell: bash
+      env:
+        DEPWATCH_PATH: ${{ inputs.path }}
+        DEPWATCH_FAIL_ON: ${{ inputs.fail-on }}
+        DEPWATCH_IGNORE: ${{ inputs.ignore }}
+        DEPWATCH_CACHE: ${{ runner.temp }}/depwatch-cache
+      run: |
+        python=$(command -v python3 || command -v python)
+        args=()
+        for name in $DEPWATCH_IGNORE; do args+=(--ignore "$name"); done
+        "$python" "$GITHUB_ACTION_PATH/depwatch.py" "$DEPWATCH_PATH" --fail-on "$DEPWATCH_FAIL_ON" "${args[@]}"

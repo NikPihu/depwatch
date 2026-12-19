@@ -1,0 +1,21 @@
+# pre-commit hook: runs depwatch whenever a dependency file changes in a commit.
+# Use it from your own .pre-commit-config.yaml:
+#
+#   repos:
+#     - repo: https://github.com/NikPihu/depwatch
+#       rev: main            # or a commit hash
+#       hooks:
+#         - id: depwatch
+#           args: [--fail-on, high]   # optional; default is medium
+#
+# "script" runs depwatch.py straight from the hook's checkout, next to its data/ folder, with the
+# Python 3.11+ found on PATH: nothing is installed, in keeping with depwatch's zero dependencies.
+- id: depwatch
+  name: depwatch (risky dependencies)
+  description: Flag lookalike, disguised, missing, abandoned, vulnerable or malicious dependencies.
+  entry: depwatch.py
+  language: script
+  # depwatch scans the whole project (one -r include can pull in another file), so it is given the
+  # folder, not the list of changed files; it only runs when a dependency file is part of the commit.
+  pass_filenames: false
+  files: (^|/)(requirements[^/]*\.(txt|in)|pyproject\.toml|package(-lock)?\.json|poetry\.lock|uv\.lock)$
