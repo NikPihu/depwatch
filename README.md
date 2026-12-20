@@ -16,6 +16,8 @@ more): 57,035 packages, a median of 6 seconds per project, no crashes. It flagge
 dependency-confusion attack on one of Strapi's internal package names, and it showed us four bugs
 in depwatch itself, now fixed. Results, mistakes and lessons: **[FIELD_TEST.md](FIELD_TEST.md)**.
 
+Judging this entry? **[JUDGING.md](JUDGING.md)** is a five-minute guide to the evidence.
+
 ![depwatch run on the risky example: dependency confusion, a Cyrillic letter hidden in "requests", flatmap-stream and lodahs flagged as malware, crossenv as a lookalike of cross-env, and an old jinja2 named in 18 OSV advisories](docs/demo.svg)
 
 <details><summary>The same run as text</summary>
