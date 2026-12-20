@@ -9,7 +9,7 @@ invite dependency confusion.
 
 ![Animated terminal: depwatch runs on the risky example and reports a Cyrillic letter hidden in "requests", an unregistered typo, two packages OSV reports as malware, a dependency-confusion setting and a lookalike of cross-env; 25 findings, exit code 1](docs/demo.gif)
 
-▶ **[Watch the 86-second demo video](docs/depwatch-demo.mp4)** (also attached to the [v1.0.0 release](https://github.com/NikPihu/depwatch/releases/tag/v1.0.0))
+▶ **[Demo video, 86 seconds](https://github.com/NikPihu/depwatch/releases/download/v1.0.0/depwatch-demo.mp4)** (MP4 download, 3.4 MB; also in [`docs/`](docs/depwatch-demo.mp4))
 
 <details><summary>The same run as text</summary>
 
