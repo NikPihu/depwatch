@@ -1,0 +1,63 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 486" font-family="Segoe UI, Helvetica, Arial, sans-serif">
+<rect width="100%" height="100%" fill="#ffffff"/>
+<text x="24" y="34" font-size="20" font-weight="600" fill="#191919">Every change had to earn its lines: the benchmark, change by change</text>
+<text x="270" y="86" font-size="14.5" font-weight="600" fill="#191919">Score (0–100, higher is better)</text>
+<text x="700" y="86" font-size="14.5" font-weight="600" fill="#191919">False-alarm rate (lower is better)</text>
+<line x1="270.0" y1="102" x2="270.0" y2="430" stroke="#e6e6e6"/>
+<text x="270.0" y="448" font-size="12" fill="#666666" text-anchor="middle">0</text>
+<line x1="396.7" y1="102" x2="396.7" y2="430" stroke="#e6e6e6"/>
+<text x="396.7" y="448" font-size="12" fill="#666666" text-anchor="middle">20</text>
+<line x1="523.3" y1="102" x2="523.3" y2="430" stroke="#e6e6e6"/>
+<text x="523.3" y="448" font-size="12" fill="#666666" text-anchor="middle">40</text>
+<line x1="650.0" y1="102" x2="650.0" y2="430" stroke="#e6e6e6"/>
+<text x="650.0" y="448" font-size="12" fill="#666666" text-anchor="middle">60</text>
+<line x1="700.0" y1="102" x2="700.0" y2="430" stroke="#e6e6e6"/>
+<text x="700.0" y="448" font-size="12" fill="#666666" text-anchor="middle">0%</text>
+<line x1="767.6" y1="102" x2="767.6" y2="430" stroke="#e6e6e6"/>
+<text x="767.6" y="448" font-size="12" fill="#666666" text-anchor="middle">1%</text>
+<line x1="835.3" y1="102" x2="835.3" y2="430" stroke="#e6e6e6"/>
+<text x="835.3" y="448" font-size="12" fill="#666666" text-anchor="middle">2%</text>
+<line x1="902.9" y1="102" x2="902.9" y2="430" stroke="#e6e6e6"/>
+<text x="902.9" y="448" font-size="12" fill="#666666" text-anchor="middle">3%</text>
+<text x="250" y="130" font-size="14" fill="#191919" text-anchor="end">First measured version</text>
+<rect x="270" y="116" width="246.7" height="20" rx="4" fill="#257de0"/>
+<text x="524.7" y="131" font-size="13" fill="#191919">38.96</text>
+<rect x="700" y="116" width="205.0" height="20" rx="4" fill="#257de0"/>
+<text x="913.0" y="131" font-size="13" fill="#191919">3.0%</text>
+<text x="250" y="170" font-size="14" fill="#191919" text-anchor="end">SymSpell index</text>
+<rect x="270" y="156" width="278.4" height="20" rx="4" fill="#257de0"/>
+<text x="556.4" y="171" font-size="13" fill="#191919">43.96</text>
+<rect x="700" y="156" width="205.0" height="20" rx="4" fill="#257de0"/>
+<text x="913.0" y="171" font-size="13" fill="#191919">3.0%</text>
+<text x="250" y="210" font-size="14" fill="#191919" text-anchor="end">One typo, 5+ letters, scopes</text>
+<rect x="270" y="196" width="327.4" height="20" rx="4" fill="#257de0"/>
+<text x="605.4" y="211" font-size="13" fill="#191919">51.70</text>
+<rect x="700" y="196" width="94.7" height="20" rx="4" fill="#257de0"/>
+<text x="802.7" y="211" font-size="13" fill="#191919">1.4%</text>
+<text x="250" y="250" font-size="14" fill="#191919" text-anchor="end">Unicode lookalike table</text>
+<rect x="270" y="236" width="337.4" height="20" rx="4" fill="#257de0"/>
+<text x="615.4" y="251" font-size="13" fill="#191919">53.28</text>
+<rect x="700" y="236" width="94.7" height="20" rx="4" fill="#257de0"/>
+<text x="802.7" y="251" font-size="13" fill="#191919">1.4%</text>
+<text x="250" y="290" font-size="14" fill="#191919" text-anchor="end">Same first letter</text>
+<rect x="270" y="276" width="344.0" height="20" rx="4" fill="#257de0"/>
+<text x="622.0" y="291" font-size="13" fill="#191919">54.31</text>
+<rect x="700" y="276" width="76.4" height="20" rx="4" fill="#257de0"/>
+<text x="784.4" y="291" font-size="13" fill="#191919">1.1%</text>
+<text x="250" y="330" font-size="14" fill="#191919" text-anchor="end">Neighbouring keys only</text>
+<rect x="270" y="316" width="351.0" height="20" rx="4" fill="#257de0"/>
+<text x="629.0" y="331" font-size="13" fill="#191919">55.42</text>
+<rect x="700" y="316" width="59.5" height="20" rx="4" fill="#257de0"/>
+<text x="767.5" y="331" font-size="13" fill="#191919">0.9%</text>
+<text x="250" y="370" font-size="14" fill="#191919" text-anchor="end">npm list 2,000 → 5,000</text>
+<rect x="270" y="356" width="361.1" height="20" rx="4" fill="#257de0"/>
+<text x="639.1" y="371" font-size="13" fill="#191919">57.02</text>
+<rect x="700" y="356" width="59.5" height="20" rx="4" fill="#257de0"/>
+<text x="767.5" y="371" font-size="13" fill="#191919">0.9%</text>
+<text x="250" y="410" font-size="14" fill="#191919" text-anchor="end">More squatter affixes</text>
+<rect x="270" y="396" width="362.6" height="20" rx="4" fill="#257de0"/>
+<text x="640.6" y="411" font-size="13" fill="#191919">57.26</text>
+<rect x="700" y="396" width="62.2" height="20" rx="4" fill="#257de0"/>
+<text x="770.2" y="411" font-size="13" fill="#191919">0.9%</text>
+<text x="976" y="476" font-size="12" fill="#666666" text-anchor="end">Offline benchmark on real attack and package data · every run: tests/data/score_history.csv</text>
+</svg>

@@ -9,6 +9,8 @@ invite dependency confusion.
 
 ![Animated terminal: depwatch runs on the risky example and reports a Cyrillic letter hidden in "requests", an unregistered typo, two packages OSV reports as malware, a dependency-confusion setting and a lookalike of cross-env; 25 findings, exit code 1](docs/demo.gif)
 
+▶ **[Watch the 86-second demo video](docs/depwatch-demo.mp4)** (also attached to the [v1.0.0 release](https://github.com/NikPihu/depwatch/releases/tag/v1.0.0))
+
 <details><summary>The same run as text</summary>
 
 ```
@@ -240,7 +242,10 @@ stays within 300 lines and every test passes; otherwise it is dropped and the DE
 | speed (5) | time to check 1,000 names | — |
 | line gate | over 300 lines (official counting rules) scores 0 | — |
 
-Every recorded run is in [`tests/data/score_history.csv`](tests/data/score_history.csv):
+![Two bar charts, one row per kept change: the benchmark score rises from 38.96 to 57.26 and the false-alarm rate on real packages falls from 3.0% to 0.9%](docs/score-history.svg)
+
+<details><summary>The same numbers as a table (every recorded run is in <a href="tests/data/score_history.csv"><code>tests/data/score_history.csv</code></a>)</summary>
+
 
 | Change | Score | Alert rate | Speed per 1,000 names |
 |---|---|---|---|
@@ -252,6 +257,8 @@ Every recorded run is in [`tests/data/score_history.csv`](tests/data/score_histo
 | A replaced letter must be a neighbouring key (or a vowel) | 55.42 | 0.9% | 0.02 s |
 | npm list 2,000 → 5,000 names | 57.02 | 0.9% | 0.02 s |
 | More squatter affixes (`.js`, `js`, `-http`, `-dev`) | 57.26 | 0.9% | 0.02 s |
+
+</details>
 
 **What the numbers say honestly:** the name checks catch 22% of documented typosquats. 320 of the 509
 attacks target packages outside even our 15,000 / 10,000-name snapshots (mostly old npm attacks on
@@ -272,6 +279,12 @@ holdout date). At the default `--fail-on medium`, that takes the alert rate on r
 lookalike check flagged 55 of 9,901 different direct dependencies, every one of them a real package
 (checked by hand). Release history lowered 39 of them, leaving 16 at *medium*: **0.16% of names**
 would fail a build, against 0.9% on the benchmark's samples.
+
+The field test also changed depwatch itself. Its first run produced 373 "malware" findings, nearly
+all our bug (reports of hijacked single releases applied to every version), and pnpm `catalog:`
+aliases showed up as missing packages:
+
+![Bar chart of findings on 110 repositories before and after the fixes: malware 373 to 26, missing 309 to 211, lookalike 135 to 68](docs/field-test.svg)
 
 ## How it is tested
 
