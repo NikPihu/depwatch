@@ -7,18 +7,7 @@ depwatch reads a project's dependency files and flags packages that could hurt y
 deprecated or abandoned packages, known vulnerabilities, malware reports, and pip settings that
 invite dependency confusion.
 
-It is **one Python file with no dependencies of its own**: nothing to install, no account, no
-server. A tool that checks your supply chain should not add to it, and at 300 lines you can read
-the whole thing before you trust it.
-
-**Tried on 110 well-known projects** (Home Assistant, VS Code, Airflow, Django, React, Next.js and
-more): 57,035 packages, a median of 6 seconds per project, no crashes. It flagged a real
-dependency-confusion attack on one of Strapi's internal package names, and it showed us four bugs
-in depwatch itself, now fixed. Results, mistakes and lessons: **[FIELD_TEST.md](FIELD_TEST.md)**.
-
-Judging this entry? **[JUDGING.md](JUDGING.md)** is a five-minute guide to the evidence.
-
-![depwatch run on the risky example: dependency confusion, a Cyrillic letter hidden in "requests", flatmap-stream and lodahs flagged as malware, crossenv as a lookalike of cross-env, and an old jinja2 named in 18 OSV advisories](docs/demo.svg)
+![Animated terminal: depwatch runs on the risky example and reports a Cyrillic letter hidden in "requests", an unregistered typo, two packages OSV reports as malware, a dependency-confusion setting and a lookalike of cross-env; 25 findings, exit code 1](docs/demo.gif)
 
 <details><summary>The same run as text</summary>
 
@@ -50,8 +39,19 @@ LOW     nose==1.3.7 (PyPI)  examples/risky-project/requirements.txt:9
 
 </details>
 
-(Real output, shortened; `docs/demo.svg` is drawn from the same run. `lodahs` was put in the example as a plain typo of `lodash`; OSV turned
+(Real output, shortened; the animation above and `docs/demo.svg` are drawn from the same run. `lodahs` was put in the example as a plain typo of `lodash`; OSV turned
 out to have a malware report for it, which is how the malware check came about.)
+
+It is **one Python file with no dependencies of its own**: nothing to install, no account, no
+server. A tool that checks your supply chain should not add to it, and at 300 lines you can read
+the whole thing before you trust it.
+
+**Tried on 110 well-known projects** (Home Assistant, VS Code, Airflow, Django, React, Next.js and
+more): 57,035 packages, a median of 6 seconds per project, no crashes. It flagged a real
+dependency-confusion attack on one of Strapi's internal package names, and it showed us four bugs
+in depwatch itself, now fixed. Results, mistakes and lessons: **[FIELD_TEST.md](FIELD_TEST.md)**.
+
+Judging this entry? **[JUDGING.md](JUDGING.md)** is a five-minute guide to the evidence.
 
 ## Quick start
 
@@ -112,6 +112,13 @@ on:
     - cron: "0 6 * * 1"   # also every Monday at 06:00 UTC
 ```
 
+What that looks like over a project's life: depwatch run on all 234 versions of netbox's
+`requirements.txt` since 2016, against today's advisories. A project that upgrades keeps the count
+falling back; one that stopped (stable-diffusion-webui, unchanged since July 2024) keeps 10 flagged
+pins. Details in [FIELD_TEST.md](FIELD_TEST.md#on-every-commit).
+
+![Pinned packages named in an OSV advisory at each commit: netbox rises and falls with its upgrades and is at 1 in December 2026; stable-diffusion-webui stays between 5 and 10 and stops in July 2024](docs/history.svg)
+
 **pre-commit hook**: runs only when a commit touches a dependency file.
 
 ```yaml
@@ -147,6 +154,7 @@ wrong are quiet: nothing fails, the wrong code just runs.
 | 2022 | PyTorch's nightly builds, installed with `--extra-index-url`, pulled a fake `torchtriton` from public PyPI | `--extra-index-url` in requirements files |
 | 2024 | PyPI [paused new sign-ups and projects](https://www.bleepingcomputer.com/news/security/pypi-suspends-new-user-registration-to-block-malware-campaign/) during an automated campaign of 500+ typosquats of packages like `requests` and `tensorflow` | lookalike names, malware reports |
 | 2024 | [xz-utils backdoor](https://nvd.nist.gov/vuln/detail/CVE-2024-3094): "Jia Tan" spent two years earning a maintainer's trust before shipping a backdoor | see below |
+| 2026 | Hijacked releases of famous npm packages ([axios 1.14.1](https://osv.dev/vulnerability/MAL-2026-2307), after debug 4.4.2 in 2025), and a malicious `vitest-config` published under the name of an internal Strapi package ([MAL-2026-1487](https://osv.dev/vulnerability/MAL-2026-1487)), which **depwatch flagged in our [field test](FIELD_TEST.md#what-it-found-that-matters)** | malware reports matched to the versions they name; names a project uses but has not published |
 
 **About xz and Jia Tan.** depwatch would *not* have caught xz: it is a Linux system library, not
 a PyPI or npm package, and the backdoored releases were fresh, not abandoned. We include it because
@@ -260,6 +268,11 @@ attacks** depwatch flags (documented typosquats plus 2,000 OSV malware reports f
 holdout date). At the default `--fail-on medium`, that takes the alert rate on real packages from
 0.9% to about 0.4%.
 
+**And on real projects:** in the [field test](FIELD_TEST.md) on 110 well-known repositories, the
+lookalike check flagged 55 of 9,901 different direct dependencies, every one of them a real package
+(checked by hand). Release history lowered 39 of them, leaving 16 at *medium*: **0.16% of names**
+would fail a build, against 0.9% on the benchmark's samples.
+
 ## How it is tested
 
 | Command | What it proves |
@@ -309,6 +322,11 @@ Data sources: [PyPI JSON API](https://docs.pypi.org/api/json/), the npm registry
   reason ("45 releases since 2013"). It stays in the report; only the exit code at the default
   `--fail-on medium` changes. A package taken over later is a different risk, which the
   unmaintained, deprecated and malware checks cover.
+- **A malware report applies only to the versions it names.** OSV marks a fake package as malicious
+  in every version, but a hijacked release of a real one (axios 1.14.1) only in that release. Our
+  first field-test run treated both the same and told every project using `axios` it had malware:
+  347 false alarms on 110 repositories. Now a package without an exact version only matches reports
+  of a wholly fake package; pinned and locked versions are matched exactly.
 - **Proved, not assumed.** The fast path (index + linear one-typo check) is compared in
   `tests/test_oracle.py` with a slow reference that checks every popular name with a textbook
   edit-distance table: identical answers on 9,000 fuzzed names and 20,000 random pairs. Three planted
