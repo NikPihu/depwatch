@@ -102,6 +102,26 @@ All four are now unit tests. depwatch is still 300 lines.
   `requirements/*.txt` (no `requirements` in the file name), so a folder scan finds nothing to check;
   `depwatch.py requirements/base.txt` works.
 
+## On every commit
+
+What would a depwatch check on every commit have shown over a project's life?
+`tests/history_test.py` runs it on every past version of one dependency file. Two projects that pin
+exact versions:
+
+![Step chart: pinned packages named in an OSV advisory at each commit. netbox, 234 commits from 2016 to 2026, rises to 13 and falls to 1 by December 2026; stable-diffusion-webui, 63 commits from 2022 to July 2024, climbs from 5 to 10 and stops there](docs/history.svg)
+
+- **netbox** (234 commits to `requirements.txt` since 2016) upgrades regularly: the count rises as
+  advisories are published for the versions it pins and falls back each time it upgrades; in
+  December 2026 one package is left. In 2017 and part of 2018 it used version ranges, which depwatch
+  cannot check for vulnerabilities, so the line drops to zero for the wrong reason; the shaded band
+  marks it.
+- **stable-diffusion-webui** (63 commits to `requirements_versions.txt`) has not changed that file
+  since July 2024 and still pins 10 packages named in OSV advisories.
+- This uses what OSV knows **today**. An advisory published after a commit could not have been
+  known at that commit, so this measures exposure over time, not mistakes by the maintainers.
+
+Reproduce: `python -m tests.history_test netbox-community/netbox requirements.txt`.
+
 ## An independent review
 
 We asked a second AI assistant (Gemini, in Antigravity) to test depwatch without our help. It
