@@ -11,6 +11,11 @@ It is **one Python file with no dependencies of its own**: nothing to install, n
 server. A tool that checks your supply chain should not add to it, and at 300 lines you can read
 the whole thing before you trust it.
 
+**Tried on 110 well-known projects** (Home Assistant, VS Code, Airflow, Django, React, Next.js and
+more): 57,035 packages, a median of 6 seconds per project, no crashes. It flagged a real
+dependency-confusion attack on one of Strapi's internal package names, and it showed us four bugs
+in depwatch itself, now fixed. Results, mistakes and lessons: **[FIELD_TEST.md](FIELD_TEST.md)**.
+
 ![depwatch run on the risky example: dependency confusion, a Cyrillic letter hidden in "requests", flatmap-stream and lodahs flagged as malware, crossenv as a lookalike of cross-env, and an old jinja2 named in 18 OSV advisories](docs/demo.svg)
 
 <details><summary>The same run as text</summary>
@@ -88,10 +93,21 @@ Both are configuration only (no extra code, nothing installed): depwatch runs fr
 
 ```yaml
 - uses: actions/checkout@v5
-- uses: NikPihu/depwatch@main
+- uses: NikPihu/depwatch@v1.0.0
   with:
     fail-on: high                 # optional, default medium
     ignore: my-internal-package   # optional, space-separated
+```
+
+New advisories are published every day, so a project that has not changed can still become
+vulnerable. Running the same step on a schedule catches that between commits:
+
+```yaml
+on:
+  push:
+  pull_request:
+  schedule:
+    - cron: "0 6 * * 1"   # also every Monday at 06:00 UTC
 ```
 
 **pre-commit hook**: runs only when a commit touches a dependency file.
@@ -99,7 +115,7 @@ Both are configuration only (no extra code, nothing installed): depwatch runs fr
 ```yaml
 repos:
   - repo: https://github.com/NikPihu/depwatch
-    rev: main
+    rev: v1.0.0
     hooks:
       - id: depwatch
 ```
@@ -246,10 +262,12 @@ holdout date). At the default `--fail-on medium`, that takes the alert rate on r
 
 | Command | What it proves |
 |---|---|
-| `python -m unittest` | 71 tests: every parser edge case, every check, the CLI end to end with canned network answers, every bug found so far, and the oracle comparison (~20 s) |
+| `python -m unittest` | 79 tests: every parser edge case, every check, the CLI end to end with canned network answers, every bug found so far, and the oracle comparison (~20 s) |
 | `DEPWATCH_FULL_FUZZ=1 python -m unittest tests.test_oracle` | the same oracle comparison on 9,000 names (~1 min) |
 | `python -m tests.redteam_test` | 18 hostile inputs against the real CLI: deep `-r` chains, byte-order marks, UTF-16, binary files, 10 MB lines, JSON nested 100,000 deep, corrupted caches, odd names |
 | `python -m tests.benchmark_test` | the score on real data (see above) |
+| `python -m tests.field_test` | depwatch on 110 well-known repositories, results in `tests/data/field_results.json` ([FIELD_TEST.md](FIELD_TEST.md); needs git and the network, ~40 min) |
+| `python -m tests.history_test OWNER/REPO FILE` | depwatch on every past version of one dependency file, as a check on every commit would have run |
 | `python -m tests.release_history_test` | the release-history rule against the live registries: 32 of 55 false alarms lowered, 0 of 183 attacks (needs the network) |
 
 ## What it checks
@@ -257,7 +275,7 @@ holdout date). At the default `--fail-on medium`, that takes the alert rate on r
 | Check | Severity | How |
 |---|---|---|
 | **hidden-characters** | high | Any character outside `A-Z a-z 0-9 . _ - @ /`, named and read back with NFKC + Unicode's lookalike table |
-| **malware** | high | OSV.dev `MAL-` reports. Pinned versions are checked exactly; unpinned packages are checked too, because malware reports cover every version |
+| **malware** | high | OSV.dev `MAL-` reports. Pinned and locked versions are checked exactly. Unpinned packages count only reports that cover every version (a fake package), not hijacked single releases of a real one such as axios 1.14.1 |
 | **vulnerable** | high | Other OSV.dev advisories for the pinned version (PyPI and npm, one batch request) |
 | **missing** | high | The name is not published (or was unpublished): anyone could register it and the next install runs their code |
 | **dependency-confusion** | high | `--extra-index-url` in a requirements file: pip installs the highest version from any index |
@@ -318,6 +336,9 @@ All written down during the build in [DEVLOG.md](DEVLOG.md). The main ones:
   (crash, then a hang), a UTF-8 byte-order mark (`requests` flagged as disguised), JSON nested 100,000
   deep (crash), a 10 MB package name (hang: the typo index is quadratic in name length) and a corrupted
   cache file. All fixed, each now a unit test.
+- The field test on 110 real projects found 347 false malware alarms (OSV reports of hijacked
+  releases, such as axios 1.14.1, applied to every version of the package), pnpm `catalog:` aliases
+  read as package names, and UTF-16 files we could not read. All fixed, still within 300 lines.
 - The first complete version was 381 lines, 81 over the limit. The DEVLOG lists what we cut and why,
   without packing lines together.
 
@@ -326,8 +347,14 @@ All written down during the build in [DEVLOG.md](DEVLOG.md). The main ones:
 - **Transitive dependencies get vulnerability and malware checks only.** `package-lock.json`,
   `poetry.lock` and `uv.lock` are read (every installed package, exact versions, OSV in batches of
   1,000), but those packages get no lookalike or registry checks: other maintainers chose them, and
-  there can be thousands. `yarn.lock`, `pnpm-lock.yaml` and `Pipfile.lock` are not read. Packages
-  from git, a folder or a private Poetry index are skipped, because public registries cannot know them.
+  there can be thousands. `yarn.lock`, `pnpm-lock.yaml` and `Pipfile.lock` are not read; in the
+  field test, 31 of 110 repositories locked their npm packages only that way. Packages from git, a
+  folder or a private Poetry index are skipped, because public registries cannot know them.
+- **A folder scan reads everything**, including test fixtures that are broken on purpose and
+  project templates, and only files named `requirements*.txt` (not `requirements/base.txt`; pass
+  such a file directly). Point depwatch at the application folder for the cleanest report.
+- **Advisories, not distinct flaws.** OSV often files one flaw under two ids (GHSA and PYSEC), so
+  "named in 18 OSV advisories" can mean 9 flaws.
 - **Vulnerabilities need exact versions.** Ranges like `>=2.0` are checked for malware reports only;
   the report says how many. Pin versions or use a lockfile to include them.
 - **Lookalikes are a signal, not a verdict.** A real but unpopular package can sit one letter from a
@@ -344,6 +371,11 @@ We used Claude Code (Anthropic's coding assistant) throughout: to research the p
 past incidents, to draft the code, tests, benchmark and diagrams, and to cut the program down to the
 line limit. We chose the idea and the scope, ran every change, read the code, and can explain each
 part. Every problem in the DEVLOG is something that actually happened while building.
+
+We also asked a second assistant, Gemini (in Antigravity), to test depwatch independently on
+projects of its choice; the two bugs it reported are described in [FIELD_TEST.md](FIELD_TEST.md) and
+fixed. The demo video's narration is synthesised with Sarvam AI's text-to-speech (an Indian English
+voice) from a script we wrote; the terminal output in it is from real runs.
 
 ## Line count
 

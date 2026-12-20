@@ -229,3 +229,45 @@ measure. Each was checked another way.
   (9 new); red team 18/18.
 - **Docs.** The architecture diagram had never listed `package-lock.json`; it now shows all three
   lockfiles and the CI entry points. `docs/demo.svg` is drawn from a real run on the example.
+
+## 20 Dec: field test on 110 real projects, and an independent review
+
+Up to now everything was measured on datasets. This time depwatch ran on the dependency files of 110
+well-known repositories (`tests/field_test.py`, list in `tests/data/field_repos.txt`), cloned sparsely
+so that only dependency files were downloaded. Full write-up: [FIELD_TEST.md](FIELD_TEST.md).
+
+- **The first run was embarrassing: 373 "malware" findings.** Nearly all were unpinned `axios`,
+  `debug`, `react-hook-form`, `eslint-config-prettier`... OSV does have malware reports for those
+  names, but for single hijacked releases (axios 0.30.4 and 1.14.1, debug 4.4.2), listed by version.
+  depwatch treated any `MAL-` report on an unpinned package as covering every version, which is only
+  true for fake packages (OSV marks those `"introduced": "0"`). Now an unpinned package only counts
+  reports of that second kind, fetched once per report and cached; pinned and locked versions are
+  checked exactly as before. 373 → 26, and the 26 are real.
+- **The same bug, found independently.** Gemini (in Antigravity), asked to test depwatch on its own,
+  picked 12 student-club repositories from Pune colleges and reported the same false malware alarms,
+  plus a `requirements.txt` in UTF-16 (what Windows PowerShell writes for `pip freeze >`), which
+  depwatch rejected. Both checked by hand against OSV and the file's bytes, both fixed. Its other
+  points: the "pin with pip freeze" hint showed on JavaScript-only projects (reworded) and `yarn.lock`
+  is common (true; not added, see below).
+- **`catalog:` (pnpm)** in Ghost, n8n and supabase: `"@typescript/native": "catalog:"` is an alias
+  defined in `pnpm-workspace.yaml`, and depwatch reported the alias as a missing package 98 times.
+  Now skipped like `workspace:`.
+- **Advisories are not flaws.** Checking "jinja2 2.4.1 has 18 known vulnerabilities" by hand: 9 flaws,
+  each filed as GHSA and PYSEC. Counting distinct flaws would need one request per advisory; the
+  message now says "named in 18 OSV advisories", which is what we actually know.
+- **A real catch.** Strapi has an internal workspace package named `vitest-config`; in March 2026 a
+  malicious package with that name appeared on public npm (OSV MAL-2026-1487). depwatch flagged all
+  25 places Strapi uses it. Also real: PyTorch's TPU requirements use `--extra-index-url`, and NodeGoat
+  locks a compromised `fsevents`.
+- **Not fixed, written down instead:** `yarn.lock` / `pnpm-lock.yaml` (31 of 110 repositories lock npm
+  packages only that way; a reader would cost more lines than we have), test fixtures and templates
+  read as real files, requirements kept as `requirements/base.txt` (Salt), and the "unmaintained"
+  check producing 64% of all findings (low severity, so it never fails a build by default).
+- **Lines.** The malware rule and UTF-16 reading needed 4 lines. Freed without packing: the
+  dependency-confusion and unpinned-package messages were reworded to fit fewer lines, the typo index
+  loop became one loop over pairs, and the npm lockfile reader checks its JSON in the same statement
+  that reads it. **300 again; 79 tests (8 new); red team 18/18; benchmark unchanged at 57.26.**
+- **Field-test tooling bugs, for the record:** the sparse checkout first missed `-r` targets in
+  `requirements/` folders (3 repositories reported unreadable files that exist), and searxng could not
+  be checked out on Windows because it contains a path Windows cannot create. Both fixed in the script; the
+  results published are from the run after those fixes.

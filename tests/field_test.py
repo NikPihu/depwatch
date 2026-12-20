@@ -14,8 +14,11 @@ from datetime import datetime, timezone
 import depwatch
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-PATTERNS = ["requirements*.txt", "requirements*.in", "pyproject.toml", "package.json", "package-lock.json",
-            "poetry.lock", "uv.lock"]
+# Also *requirements*.txt and everything under a requirements/ folder, which -r lines often point to.
+PATTERNS = ["requirements*.txt", "requirements*.in", "*requirements*.txt", "requirements/**", "pyproject.toml",
+            "package.json", "package-lock.json", "poetry.lock", "uv.lock"]
+# Some repositories hold paths Windows cannot create (searxng); only dependency files are checked out anyway.
+GIT = ["git", "-c", "core.protectNTFS=false"]
 
 
 def repos():
@@ -26,12 +29,12 @@ def repos():
 def clone(work, slug):
     """Shallow, blobless, sparse clone: only the dependency files are downloaded."""
     folder = os.path.join(work, slug.replace("/", "__"))
-    git = lambda *a: subprocess.run(["git", "-c", "core.protectNTFS=false", "-C", folder, *a], capture_output=True, text=True, check=True).stdout
+    git = lambda *a: subprocess.run([*GIT, "-C", folder, *a], capture_output=True, text=True, check=True).stdout
     if not os.path.isdir(os.path.join(folder, ".git")):
-        subprocess.run(["git", "-c", "core.protectNTFS=false", "clone", "--depth", "1", "--filter=blob:none", "--no-checkout", "--quiet",
+        subprocess.run([*GIT, "clone", "--depth", "1", "--filter=blob:none", "--no-checkout", "--quiet",
                         f"https://github.com/{slug}.git", folder], capture_output=True, text=True, check=True)
-        git("sparse-checkout", "set", "--no-cone", *PATTERNS)
-        git("checkout", "--quiet")
+    git("sparse-checkout", "set", "--no-cone", *PATTERNS)
+    git("checkout", "--quiet")
     return folder, git("rev-parse", "HEAD").strip()
 
 
