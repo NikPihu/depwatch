@@ -2,11 +2,11 @@
 # part of the scan could not be done (exit 2), so "could not check" never passes as "all clear".
 #
 #   - uses: actions/checkout@v5
-#   - uses: NikPihu/depwatch@main
+#   - uses: NikPihu/depwatch@v1.0.0
 #     with:
 #       fail-on: high
 #       ignore: my-internal-package another-one
-name: depwatch
+name: depwatch dependency scan
 description: Flag lookalike, disguised, missing, abandoned, vulnerable or malicious dependencies (stdlib only).
 branding:
   icon: shield
