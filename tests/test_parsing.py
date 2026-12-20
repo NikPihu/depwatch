@@ -85,10 +85,42 @@ class RequirementsTxt(TempProject):
             depwatch.parse_requirements(path)
 
 
+class Utf16(TempProject):
+    """Found by an independent review on a student project: Windows PowerShell writes
+    `pip freeze > requirements.txt` as UTF-16 with a byte-order mark, which used to be unreadable."""
+
+    def write_bytes(self, name, data):
+        path = os.path.join(self.root, name)
+        with open(path, "wb") as f:
+            f.write(data)
+        return path
+
+    def test_utf16_requirements_from_powershell(self):
+        for codec, bom in (("utf-16-le", b"\xff\xfe"), ("utf-16-be", b"\xfe\xff")):
+            path = self.write_bytes("requirements.txt", bom + "flask==3.0.0\r\nrequests==2.31.0\r\n".encode(codec))
+            self.assertEqual([(d.name, d.version) for d in depwatch.parse_requirements(path)],
+                             [("flask", "3.0.0"), ("requests", "2.31.0")])
+
+    def test_utf16_package_json(self):
+        path = self.write_bytes("package.json", json.dumps({"dependencies": {"lodash": "4.17.21"}}).encode("utf-16"))
+        self.assertEqual([d.name for d in depwatch.parse_package_json(path)], ["lodash"])
+
+    def test_utf8_bom_still_read(self):
+        path = self.write_bytes("requirements.txt", b"\xef\xbb\xbfrequests==2.31.0\n")
+        self.assertEqual([d.name for d in depwatch.parse_requirements(path)], ["requests"])
+
+
 class PackageJson(TempProject):
     def parse(self, data):
         text = data if isinstance(data, str) else json.dumps(data)
         return depwatch.parse_package_json(self.write("package.json", text))
+
+    def test_pnpm_catalog_is_not_a_registry_name(self):
+        # Found by the field test: Ghost, n8n and supabase map "@typescript/native": "catalog:" to another
+        # package in pnpm-workspace.yaml; the key is not a registry name and was reported as missing.
+        path = self.write("package.json", json.dumps({"devDependencies": {"@typescript/native": "catalog:",
+                                                                          "lodash": "4.17.21"}}))
+        self.assertEqual([d.name for d in depwatch.parse_package_json(path)], ["lodash"])
 
     def test_all_sections_and_exact_versions(self):
         deps = self.parse({"dependencies": {"react": "18.2.0", "lodash": "^4.17.0"},

@@ -11,17 +11,17 @@ It is **one Python file with no dependencies of its own**: nothing to install, n
 server. A tool that checks your supply chain should not add to it, and at 300 lines you can read
 the whole thing before you trust it.
 
-![depwatch run on the risky example: dependency confusion, a Cyrillic letter hidden in "requests", flatmap-stream and lodahs flagged as malware, crossenv as a lookalike of cross-env, and an old jinja2 with 18 vulnerabilities](docs/demo.svg)
+![depwatch run on the risky example: dependency confusion, a Cyrillic letter hidden in "requests", flatmap-stream and lodahs flagged as malware, crossenv as a lookalike of cross-env, and an old jinja2 named in 18 OSV advisories](docs/demo.svg)
 
 <details><summary>The same run as text</summary>
 
 ```
 $ python depwatch.py examples/risky-project
-depwatch 0.1.0: 18 packages in 4 files, 25 findings
+depwatch 1.0.0: 18 packages in 4 files, 25 findings
 
 HIGH    --extra-index-url (pip)  examples/risky-project/requirements.txt:2
-        dependency-confusion: pip mixes this index with public PyPI and installs whichever has the highest version
-        fix: use one --index-url that proxies PyPI, or pin with --require-hashes
+        dependency-confusion: pip mixes this index with PyPI; the highest version wins
+        fix: use one --index-url that proxies PyPI
 
 HIGH    r\u0435quests==2.31.0 (PyPI)  examples/risky-project/requirements.txt:6
         hidden-characters: name contains U+0435 CYRILLIC SMALL LETTER IE; it reads as "requests"
@@ -329,7 +329,7 @@ All written down during the build in [DEVLOG.md](DEVLOG.md). The main ones:
   there can be thousands. `yarn.lock`, `pnpm-lock.yaml` and `Pipfile.lock` are not read. Packages
   from git, a folder or a private Poetry index are skipped, because public registries cannot know them.
 - **Vulnerabilities need exact versions.** Ranges like `>=2.0` are checked for malware reports only;
-  the report says how many. Pin with `pip freeze` or a lockfile to include them.
+  the report says how many. Pin versions or use a lockfile to include them.
 - **Lookalikes are a signal, not a verdict.** A real but unpopular package can sit one letter from a
   popular one (`tensorflow-gpu` vs `tensorflow-cpu`); that is why lookalikes are *medium* and
   `--ignore` exists. Measured alert rate: 0.9% on names alone, about 0.4% at medium once release

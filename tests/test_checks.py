@@ -202,3 +202,38 @@ class FetcherCache(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class MalwareReports(unittest.TestCase):
+    """Found by an independent review of student projects: every project with an unpinned "axios" was
+    flagged as malware because two hijacked axios releases (0.30.4, 1.14.1) have OSV malware reports.
+    Without a pinned version only reports of a wholly malicious package may count."""
+    VULNS = {"MAL-WHOLE": {"affected": [{"ranges": [{"type": "SEMVER", "events": [{"introduced": "0"}]}]}]},
+             "MAL-HIJACK": {"affected": [{"versions": ["0.30.4", "1.14.1"]}]}}
+    OSV = {("lodahs", None): ["MAL-WHOLE"], ("axios", None): ["MAL-HIJACK", "GHSA-1"],
+           ("axios", "1.14.1"): ["MAL-HIJACK"], ("axios", "1.13.5"): [], ("gone", None): ["MAL-GONE"]}
+
+    class Fetcher:
+        def get(self, url, max_age, shape=lambda data: data, body=None):
+            if body:
+                return shape({"results": [{"vulns": [{"id": i} for i in MalwareReports.OSV[
+                    q["package"]["name"], q.get("version")]]} for q in body["queries"]]})
+            vuln = MalwareReports.VULNS.get(url.rsplit("/", 1)[1])
+            return vuln and shape(vuln)  # a 404 is cached as None
+
+    def check(self, name, version=None):
+        found = depwatch.check_vulns([depwatch.Dep(name, "npm", version, "package.json")], self.Fetcher())
+        return [(f.check, f.message.split(": ")[-1]) for f in found]
+
+    def test_unpinned_fake_package_is_malware(self):
+        self.assertEqual(self.check("lodahs"), [("malware", "MAL-WHOLE")])
+
+    def test_unpinned_package_with_hijacked_releases_is_not(self):
+        self.assertEqual(self.check("axios"), [])
+
+    def test_pinned_hijacked_release_is_malware(self):
+        self.assertEqual(self.check("axios", "1.14.1"), [("malware", "MAL-HIJACK")])
+        self.assertEqual(self.check("axios", "1.13.5"), [])
+
+    def test_report_that_cannot_be_fetched_does_not_count(self):
+        self.assertEqual(self.check("gone"), [])

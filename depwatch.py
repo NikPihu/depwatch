@@ -11,7 +11,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import datetime, timezone
 
-VERSION = "0.1.0"
+VERSION = "1.0.0"
 # Registries are asked to identify clients; a descriptive agent with a project URL is the convention.
 HEADERS = {"User-Agent": f"depwatch/{VERSION} (+https://github.com/NikPihu/depwatch)"}
 # Data files shipped next to this script: popularity snapshots and Unicode's lookalike table (data/README.md).
@@ -67,9 +67,11 @@ class NetworkError(Exception):
 
 
 def read(path, loader, kind):
-    """Read and decode a dependency file, turning every way it can fail into one clear ManifestError."""
+    """Read and decode a dependency file, turning every way it can fail into one clear ManifestError.
+    UTF-16 with a byte-order mark is what Windows PowerShell writes for `pip freeze > requirements.txt`."""
     try:
-        return loader(pathlib.Path(path).read_bytes())
+        raw = pathlib.Path(path).read_bytes()
+        return loader(raw.decode("utf-16" if raw[:2] in (b"\xff\xfe", b"\xfe\xff") else "utf-8-sig"))
     except (OSError, ValueError) as e:  # decoding, JSON and TOML errors are all ValueErrors
         raise ManifestError(f"{path}: not readable as {kind} ({e})") from e
 
@@ -92,7 +94,7 @@ def parse_requirements(path, seen=frozenset()):
     if len(seen) > 50:  # found by the red-team pass: 1,500 chained files hung the folder walk
         raise ManifestError(f"{path}: -r includes nested more than 50 deep")
     deps, pending, start = [], "", 0
-    for number, raw in enumerate(read(path, lambda b: b.decode("utf-8-sig").splitlines(), "UTF-8 text"), 1):
+    for number, raw in enumerate(read(path, str.splitlines, "text"), 1):
         start = start if pending else number
         if raw.rstrip().endswith("\\"):  # a trailing backslash continues the requirement on the next line
             pending += raw.rstrip()[:-1] + " "
@@ -109,7 +111,7 @@ def parse_requirements(path, seen=frozenset()):
 
 def parse_pyproject(path):
     """PEP 621 [project] with optional groups, PEP 735 [dependency-groups] and Poetry dependencies."""
-    data = read(path, lambda b: tomllib.loads(b.decode("utf-8-sig")), "TOML")
+    data = read(path, tomllib.loads, "TOML")
     project = data.get("project", {})
     reqs = [*project.get("dependencies", []), *sum(project.get("optional-dependencies", {}).values(), []),
             *sum(data.get("dependency-groups", {}).values(), [])]
@@ -127,8 +129,8 @@ def parse_package_json(path):
             spec = str(spec).strip()
             if alias := NPM_ALIAS.match(spec):  # "x": "npm:y@1.0" installs package y under the name x
                 name, spec = alias.group(1), alias.group(2) or ""
-            elif re.match(r"(file|link|workspace|git|github|https?):|git\+", spec) or "/" in spec:
-                continue  # installed from a path, a git host or a URL, not from the registry
+            elif re.match(r"(file|link|workspace|catalog|git|github|https?):|git\+", spec) or "/" in spec:
+                continue  # a path, git host or URL, or a version set in pnpm-workspace.yaml (catalog:)
             exact = NPM_EXACT.match(spec)
             deps.append(Dep(name, "npm", exact and exact.group(1), f"{path} ({section})"))
     return deps
@@ -138,8 +140,7 @@ def parse_npm_lock(path):
     """Every package npm actually installed (lockfile v2/v3), with its exact version: the dependencies of
     your dependencies, where event-stream's malicious flatmap-stream hid in 2018. Linked workspace
     folders are skipped; the same name and version installed in several places is reported once."""
-    data = read(path, json.loads, "JSON")
-    packages = data.get("packages") if isinstance(data, dict) else None
+    packages = data.get("packages") if isinstance(data := read(path, json.loads, "JSON"), dict) else None
     return [Dep(key.rsplit("node_modules/", 1)[1], "npm", meta["version"], f"{path} (installed)")
             for key, meta in (packages.items() if isinstance(packages, dict) else [])
             if "node_modules/" in key and isinstance(meta, dict) and isinstance(meta.get("version"), str)]
@@ -149,7 +150,7 @@ def parse_python_lock(path):
     """Every package pinned in poetry.lock or uv.lock ([[package]] tables with a name and an exact version),
     the Python counterpart of package-lock.json. Packages from a folder, git, a URL or Poetry's private
     indexes have no public registry entry to look up and are skipped, as is the project itself."""
-    packages = read(path, lambda b: tomllib.loads(b.decode("utf-8-sig")), "TOML").get("package", [])
+    packages = read(path, tomllib.loads, "TOML").get("package", [])
     # Where each package came from: Poetry writes no source for PyPI and a [package.source] table for git,
     # folders, URLs and private indexes; uv writes source = {registry = ...}, {git = ...}, {editable = "."}...
     return [Dep(p["name"], "PyPI", p["version"], f"{path} (installed)") for p in packages if isinstance(p, dict)
@@ -237,9 +238,8 @@ class Popular(dict):
     def __init__(self, names, ecosystem):
         super().__init__((normalize(name, ecosystem), rank) for rank, name in enumerate(names))
         self.index = {}
-        for name in self:
-            for key in deletions(name) | {SEPARATORS.sub("", name)}:
-                self.index.setdefault(key, set()).add(name)
+        for name, key in ((n, k) for n in self for k in deletions(n) | {SEPARATORS.sub("", n)}):
+            self.index.setdefault(key, set()).add(name)
 
 
 def one_typo(a, b):
@@ -357,23 +357,32 @@ def check_health(dep, facts, now):
     return found
 
 
+def whole_package(vuln_id, fetcher):
+    """True when an OSV malware report covers every version ("introduced": "0" and nothing after): a fake
+    package. Hijacked releases of a real package (axios 1.14.1, debug 4.4.2) are listed one by one instead."""
+    events = lambda v: [r["events"] for a in v.get("affected", []) for r in a.get("ranges", [])]
+    return [{"introduced": "0"}] in (fetcher.get(f"https://api.osv.dev/v1/vulns/{vuln_id}", DAY, events) or [])
+
+
 def check_vulns(deps, fetcher):
     """Ask OSV.dev about every dependency in one batch request. Pinned versions are checked for both
     vulnerabilities and malware; without a version, OSV returns advisories for any version, of which only
-    malware reports (which cover every version) apply."""
+    reports of a wholly malicious package apply (found by the field test: every project using axios
+    was flagged for two hijacked axios releases it might never install)."""
     found, ids_only = [], lambda r: [[v["id"] for v in x.get("vulns", [])] for x in r["results"]]
     queries = [{"package": {"name": normalize(d.name, d.ecosystem), "ecosystem": d.ecosystem},
                 **({"version": d.version} if d.version else {})} for d in deps]
     results = [ids for start in range(0, len(queries), 1000)  # OSV takes at most 1,000 queries per batch
                for ids in fetcher.get(OSV_BATCH, DAY, ids_only, {"queries": queries[start:start + 1000]})]
     for d, all_ids in zip(deps, results):
-        ids = all_ids if d.version else [i for i in all_ids if i.startswith("MAL-")]
+        ids = all_ids if d.version else [i for i in all_ids if i.startswith("MAL-") and whole_package(i, fetcher)]
         # "MAL-" is OSV's prefix for malicious-package reports.
         if malware := [i for i in ids if i.startswith("MAL-")]:
             found.append(Finding(d, "high", "malware", f"OSV reports this package as malicious: {malware[0]}",
                                  f"remove it and check every machine that installed it; see {OSV_PAGE}{malware[0]}"))
         elif ids:
-            found.append(Finding(d, "high", "vulnerable", f"version {d.version} has {len(ids)} known vulnerabilit"
+            # One flaw is often filed twice (GHSA and PYSEC), so these are advisories, not distinct flaws.
+            found.append(Finding(d, "high", "vulnerable", f"version {d.version} is named in {len(ids)} OSV advisor"
                                  f"{'ies' if len(ids) > 1 else 'y'}: {', '.join(ids[:3])}{' ...' * (len(ids) > 3)}",
                                  f"upgrade; see {OSV_PAGE}{ids[0]}"))
     return found
@@ -392,9 +401,8 @@ def scan(root, fetcher, ignore=frozenset()):
     deps = [d for d in dict.fromkeys(deps) if normalize(d.name, "PyPI") not in {normalize(i, "PyPI") for i in ignore}]
     # pip takes the highest version found on ANY index, so a public package named like a private one wins:
     # dependency confusion (Birsan, 2021), and how PyTorch nightly got a fake "torchtriton" in Dec 2022.
-    findings += [Finding(d, "high", "dependency-confusion", "pip mixes this index with public PyPI and installs "
-                         "whichever has the highest version", "use one --index-url that proxies PyPI, or pin with "
-                         "--require-hashes") for d in deps if d.ecosystem == "pip"]
+    findings += [Finding(d, "high", "dependency-confusion", "pip mixes this index with PyPI; the highest version wins",
+                         "use one --index-url that proxies PyPI") for d in deps if d.ecosystem == "pip"]
     deps = [d for d in deps if d.ecosystem != "pip"]
 
     def safely(skipped_check, fallback, fetch, *args):
@@ -433,8 +441,7 @@ def report(deps, findings, problems, skipped, files, stale):
                   f"        {f.check}: {f.message}", f"        fix: {f.fix}", ""]
     notes = [f"could not read {p}" for p in problems] + [f"not checked: {s}" for s in skipped]
     notes += ["some results come from an expired cache because the network was unavailable"] * stale
-    notes += [f"{unpinned} packages have no exact version, so they were checked for malware reports but not for "
-              "known vulnerabilities (pin versions, e.g. with pip freeze, to include them)"] * bool(unpinned)
+    notes += [f"{unpinned} unpinned packages were not checked for vulnerabilities (pin or lock them)"] * bool(unpinned)
     return "\n".join(lines + [f"note: {n}" for n in notes])
 
 

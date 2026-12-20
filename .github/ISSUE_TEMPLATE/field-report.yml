@@ -1,0 +1,65 @@
+name: Field report
+description: You ran depwatch on your own project. Tell us what it found and whether it was right.
+title: "Field report: <your project>"
+labels: [field-report]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for trying depwatch. Run it on your project, paste the output, and answer a few questions.
+        Remove anything private (internal package names, paths) before you paste.
+
+        ```
+        git clone https://github.com/NikPihu/depwatch
+        python depwatch/depwatch.py path/to/your/project
+        ```
+  - type: input
+    id: project
+    attributes:
+      label: Which project? (a link if it is public, or one line about it)
+      placeholder: e.g. a Flask app with React front end, ~60 dependencies
+    validations:
+      required: true
+  - type: textarea
+    id: output
+    attributes:
+      label: depwatch output
+      description: Paste the full report (it will be shown as text).
+      render: text
+    validations:
+      required: true
+  - type: dropdown
+    id: correct
+    attributes:
+      label: Were the findings right?
+      options:
+        - All of them were real problems or useful warnings
+        - Mostly right, some false alarms
+        - Mostly false alarms
+        - It found nothing, and I think that is right
+        - It found nothing, but it should have
+    validations:
+      required: true
+  - type: textarea
+    id: action
+    attributes:
+      label: Did you change anything because of it?
+      placeholder: e.g. upgraded jinja2, removed an unused package, nothing
+  - type: dropdown
+    id: clear
+    attributes:
+      label: Was the report easy to understand?
+      options: [Yes, Mostly, "No"]
+    validations:
+      required: true
+  - type: textarea
+    id: missing
+    attributes:
+      label: What was confusing or missing?
+  - type: dropdown
+    id: quote
+    attributes:
+      label: May we quote your answers in the project README?
+      options: ["Yes, with my GitHub username", "Yes, anonymously", "No"]
+    validations:
+      required: true

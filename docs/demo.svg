@@ -3,10 +3,10 @@
 <circle cx="20" cy="18" r="6" fill="#ff5f56"/><circle cx="40" cy="18" r="6" fill="#ffbd2e"/><circle cx="60" cy="18" r="6" fill="#27c93f"/>
 <text x="510" y="22" fill="#8a8f98" text-anchor="middle" font-family="sans-serif" font-size="12">depwatch on examples/risky-project</text>
 <text x="16" y="44" fill="#8be9fd" xml:space="preserve">$ python depwatch.py examples/risky-project</text>
-<text x="16" y="61" fill="#f8f8f2" xml:space="preserve">depwatch 0.1.0: 18 packages in 4 files, 25 findings</text>
+<text x="16" y="61" fill="#f8f8f2" xml:space="preserve">depwatch 1.0.0: 18 packages in 4 files, 25 findings</text>
 <text x="16" y="95" xml:space="preserve"><tspan fill="#ff6b6b" font-weight="bold">HIGH    </tspan><tspan fill="#f8f8f2">--extra-index-url (pip)  examples/risky-project/requirements.txt:2</tspan></text>
-<text x="16" y="112" fill="#d8d8d8" xml:space="preserve">        dependency-confusion: pip mixes this index with public PyPI and installs whichever has the highest version</text>
-<text x="16" y="129" fill="#7ee787" xml:space="preserve">        fix: use one --index-url that proxies PyPI, or pin with --require-hashes</text>
+<text x="16" y="112" fill="#d8d8d8" xml:space="preserve">        dependency-confusion: pip mixes this index with PyPI; the highest version wins</text>
+<text x="16" y="129" fill="#7ee787" xml:space="preserve">        fix: use one --index-url that proxies PyPI</text>
 <text x="16" y="163" xml:space="preserve"><tspan fill="#ff6b6b" font-weight="bold">HIGH    </tspan><tspan fill="#f8f8f2">r\u0435quests==2.31.0 (PyPI)  examples/risky-project/requirements.txt:6</tspan></text>
 <text x="16" y="180" fill="#d8d8d8" xml:space="preserve">        hidden-characters: name contains U+0435 CYRILLIC SMALL LETTER IE; it reads as &quot;requests&quot;</text>
 <text x="16" y="197" fill="#7ee787" xml:space="preserve">        fix: retype the name by hand as &quot;requests&quot; and confirm that is the package you meant</text>
@@ -20,7 +20,7 @@
 <text x="16" y="384" fill="#d8d8d8" xml:space="preserve">        lookalike: &quot;crossenv&quot; is 1 typo away from &quot;cross-env&quot; (#47 most popular on npm)</text>
 <text x="16" y="401" fill="#7ee787" xml:space="preserve">        fix: fix it if you meant &quot;cross-env&quot;; else --ignore it</text>
 <text x="16" y="435" xml:space="preserve"><tspan fill="#ff6b6b" font-weight="bold">HIGH    </tspan><tspan fill="#f8f8f2">jinja2==2.4.1 (PyPI)  examples/risky-project/requirements.txt:7</tspan></text>
-<text x="16" y="452" fill="#d8d8d8" xml:space="preserve">        vulnerable: version 2.4.1 has 18 known vulnerabilities: GHSA-462w-v97r-4m45, GHSA-8r7q-cvjq-x353, GHSA-cpwx-vrp4-4pq7 ...</text>
+<text x="16" y="452" fill="#d8d8d8" xml:space="preserve">        vulnerable: version 2.4.1 is named in 18 OSV advisories: GHSA-462w-v97r-4m45, GHSA-8r7q-cvjq-x353, GHSA-cpwx-vrp4-4pq7 ...</text>
 <text x="16" y="469" fill="#7ee787" xml:space="preserve">        fix: upgrade; see https://osv.dev/vulnerability/GHSA-462w-v97r-4m45</text>
 <text x="16" y="503" fill="#8a8f98" xml:space="preserve">... 19 more findings (excerpt of the real output; full run in the README)</text>
 <text x="16" y="537" fill="#8be9fd" xml:space="preserve">$ echo $?</text>

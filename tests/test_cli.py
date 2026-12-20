@@ -70,7 +70,7 @@ class Cli(unittest.TestCase):
         code, out = self.run_cli()
         self.assertEqual(code, 0, out)
         self.assertIn("1 packages in 1 files, 0 findings", out)
-        self.assertIn("1 packages have no exact version", out)
+        self.assertIn("1 unpinned packages were not checked for vulnerabilities", out)
 
     def test_every_check_fires_on_a_risky_project(self):
         self.write("requirements.txt", "reqeusts\nrеquests\njinja2==2.4.1\nnose==1.3.7\noldpin==1.0\n")
@@ -92,7 +92,7 @@ class Cli(unittest.TestCase):
         code, out = self.run_cli()
         self.assertEqual(code, 1)
         self.assertIn("HIGH    --extra-index-url (pip)", out)
-        self.assertIn("dependency-confusion: pip mixes this index with public PyPI", out)
+        self.assertIn("dependency-confusion: pip mixes this index with PyPI", out)
         self.assertIn("1 packages in 1 files", out)  # the option is not counted as a package
 
     def test_single_index_url_is_fine(self):
